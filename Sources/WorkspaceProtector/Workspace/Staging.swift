@@ -1,0 +1,71 @@
+import Foundation
+
+struct StagedRelease {
+    let output: URL
+    let source: URL
+    let swiftFiles: [URL]
+
+    func relativePath(_ file: URL) -> String {
+        let path = file.pathComponents.dropFirst(source.pathComponents.count).joined(separator: "/")
+        return path
+    }
+
+    func excludingTests(in report: WorkspaceDiscovery) -> Self {
+        let excluded = report.testOnlySources
+        let included = swiftFiles.filter { !excluded.contains(relativePath($0)) }
+        let stage = Self(output: output, source: source, swiftFiles: included)
+        return stage
+    }
+
+    func nonProductFiles(in directories: [String]) throws -> Set<String> {
+        guard !directories.isEmpty else { return [] }
+        let files = swiftFiles.map(relativePath)
+        var result = Set<String>()
+        for directory in directories {
+            let selected = files.filter { $0.hasPrefix(directory + "/") }
+            guard !selected.isEmpty else { throw Failure("No staged Swift sources in non-product directory \(directory).") }
+            result.formUnion(selected)
+        }
+        return result
+    }
+
+    static func create(from root: URL, inputs: [String], at destination: ReleaseDestination) throws -> Self {
+        let fm = FileManager.default
+        let selected = inputs.map { root.appendingPathComponent($0) }
+        let output = try destination.reserve(outside: selected)
+        let source = output.appendingPathComponent("source")
+        var files: [URL] = []
+        for relativePath in inputs {
+            let destination = source.appendingPathComponent(relativePath)
+            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try copyEntry(from: root.appendingPathComponent(relativePath), to: destination, swiftFiles: &files)
+        }
+        let stage = Self(output: output, source: source, swiftFiles: files.sorted { $0.path < $1.path })
+        return stage
+    }
+
+    private static let omitted = Set([".git", ".build", ".release-keys", ".swift-protect.json", ".swiftpm", "DerivedData", "xcuserdata", ".DS_Store", ".claude"])
+
+    private static func copyEntry(from source: URL, to destination: URL, swiftFiles: inout [URL]) throws {
+        let info = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
+        guard info.isSymbolicLink != true else { throw Failure("Unsupported source symlink: \(source.path)") }
+        if info.isDirectory == true {
+            try copyTree(from: source, to: destination, swiftFiles: &swiftFiles)
+        } else if info.isRegularFile == true {
+            try FileManager.default.copyItem(at: source, to: destination)
+            if destination.pathExtension == "swift" { swiftFiles.append(destination) }
+        } else {
+            throw Failure("Unsupported source entry: \(source.path)")
+        }
+    }
+
+    private static func copyTree(from directory: URL, to destination: URL, swiftFiles: inout [URL]) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: destination, withIntermediateDirectories: false)
+        let children = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        for child in children where !omitted.contains(child.lastPathComponent) {
+            let target = destination.appendingPathComponent(child.lastPathComponent)
+            try copyEntry(from: child, to: target, swiftFiles: &swiftFiles)
+        }
+    }
+}

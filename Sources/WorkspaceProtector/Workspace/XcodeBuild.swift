@@ -1,0 +1,117 @@
+import Foundation
+
+enum Command {
+    /// Inherit diagnostics. Drain captured stdout before waiting for the child.
+    @discardableResult
+    static func run(_ tool: String, _ arguments: [String], in directory: URL? = nil,
+                    input: URL? = nil, capture: Bool = false) throws -> Data {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = [tool] + arguments
+        process.currentDirectoryURL = directory
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "PROTECT_MAPPING_KEY")
+        environment.removeValue(forKey: "PROTECT_SEED")
+        process.environment = environment
+        let pipe = capture ? Pipe() : nil
+        if let pipe { process.standardOutput = pipe }
+        let handle = try input.map { try FileHandle(forReadingFrom: $0) }
+        defer { try? handle?.close() }
+        if let handle { process.standardInput = handle }
+        try process.run()
+        let output = pipe?.fileHandleForReading.readDataToEndOfFile() ?? Data()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw Failure("\(tool) \(arguments.first ?? "") failed (\(process.terminationStatus)).") }
+        return output
+    }
+}
+
+struct WorkspaceBuild {
+    let policy: ReleasePolicy
+    let contracts: SourceContracts
+    let discovery: WorkspaceDiscovery
+    let stage: StagedRelease
+    var plan: BuildPlan { discovery.plan }
+    var store: URL { stage.output.appendingPathComponent("IndexStore") }
+    var verifiedBuild: URL { stage.output.appendingPathComponent("VerifiedBuild") }
+
+    static func prepare(_ project: ProjectInput, output: ReleaseDestination) throws -> Self {
+        let options = project.discovery
+        let layout = try WorkspaceLayout.read(root: project.root, workspace: project.policy.workspace,
+                                              additionalInputs: options.additionalInputs ?? [])
+        let stage = try StagedRelease.create(from: project.root, inputs: layout.sources.inputs.sorted(), at: output)
+        let workspace = XcodeWorkspace(stage: stage, policy: project.policy)
+        let report = try WorkspaceDiscovery.discover(layout, workspace: workspace, options: options)
+
+        let production = stage.excludingTests(in: report)
+        let contracts = try SourceContracts.read(in: production, productionSources: report.productionSources)
+        let policy = try contracts.applying(to: project.policy)
+        let build = Self(policy: policy, contracts: contracts, discovery: report, stage: production)
+        return build
+    }
+
+    static func preview(_ project: ProjectInput) throws -> Data {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let build = try prepare(project, output: .exact(directory.appendingPathComponent("Preview")))
+        let result = try build.discovery.encoded()
+        return result
+    }
+
+    func nonProductSources() -> Set<String> {
+        let paths = Set(discovery.nonProductFiles.map { stage.source.appendingPathComponent($0).canonical.path })
+        return paths
+    }
+
+    func buildIndex() async throws -> CompilerIndex {
+        let derived = stage.output.appendingPathComponent("IndexBuild")
+        try runSchemes(in: derived, settings: indexSettings(for: store))
+        let records = try await CompilationRecords.read(store: store)
+        try discovery.validateIndex(records.providers, in: stage, required: .protected)
+        try discovery.validateProducts(in: derived.appendingPathComponent("Build/Products"))
+        let index = CompilerIndex(records: records)
+        return index
+    }
+
+    /// Wait until filename membership has been checked against the original
+    /// project references. Only the staging copy is ever modified.
+    func removeExcludedTestSources() throws {
+        for path in discovery.testOnlySources {
+            let file = stage.source.appendingPathComponent(path)
+            guard file.isInside(stage.source) else { throw Failure("Invalid staged test path \(path).") }
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
+    func verifyBuild() throws {
+        // A normal macOS build can leave the linker's debug map in the executable.
+        // Apply Xcode's distribution stripping after producing the private dSYM.
+        let settings = ["COMPILER_INDEX_STORE_ENABLE=NO", "DEBUG_INFORMATION_FORMAT=dwarf-with-dsym",
+                        "DEPLOYMENT_POSTPROCESSING=YES", "STRIP_INSTALLED_PRODUCT=YES"]
+        try runSchemes(in: verifiedBuild, settings: settings)
+    }
+
+    private func indexSettings(for store: URL) -> [String] {
+        let settings = ["COMPILER_INDEX_STORE_ENABLE=YES", "INDEX_DATA_STORE_DIR=\(store.path)",
+                        "SWIFT_COMPILATION_MODE=singlefile",
+                        "OTHER_SWIFT_FLAGS=$(inherited) -Xfrontend -index-include-locals"]
+        return settings
+    }
+
+    private func runSchemes(in derived: URL, settings: [String]) throws {
+        for selection in plan.builds {
+            try build(selection, derived: derived, settings: settings)
+        }
+    }
+
+    private func build(_ selection: BuildSelection, derived: URL, settings: [String]) throws {
+        let workspace = XcodeWorkspace(stage: stage, policy: policy)
+        for scheme in selection.schemes {
+            print("build \(scheme) [\(derived.lastPathComponent)]")
+            let arguments = workspace.arguments(for: scheme, destination: selection.destination,
+                                                configuration: policy.configuration, derived: derived)
+            try Command.run("xcodebuild", ["-quiet"] + arguments + settings + ["build"], in: stage.source)
+        }
+    }
+}

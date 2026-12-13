@@ -1,0 +1,42 @@
+# SwiftPM and Xcode
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcresult/
+*.xcarchive/
+*.dSYM/
+*.app/
+*.ipa
+*.profraw
+
+# Local configuration and credentials
+.release-keys/
+.swift-protect.json
+.env
+.env.*
+!.env.example
+*.p8
+*.p12
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+
+# Generated workspaces, mappings and private reports
+/Releases/
+Release-[0-9]*/
+.replacement-*/
+.swift-protect-release
+mapping.json
+*.aesgcm
+semantic-audit.json
+*-audit.json
+audit-reviews.json
+retained-names.json
+retained-names.tsv
+*.log
+
+# Local tooling
+.DS_Store
+__pycache__/

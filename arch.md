@@ -1,0 +1,97 @@
+# How swift-protect builds and verifies a release
+
+## Release scope
+
+One rename plan spans all owned Swift modules. Public declarations can change spelling when all consumers compile against the transformed sources. A separately distributed binary client needs its public names preserved.
+
+`ProjectInput` resolves the bundle, common source root, requested configuration and optional overrides. Xcode discovery produces one `BuildPlan` and an auditable `WorkspaceDiscovery` report.
+
+1. `WorkspaceLayout` follows workspace groups, project references and local SwiftPM dependencies. The Xcode project model enumerates targets even when no scheme builds them. It also supplies source membership, synchronized folder exceptions and target, link and embed relationships. SwiftPM evaluates package manifests and returns the actual source lists and module names.
+2. `StagedRelease` copies the selected inputs under a fresh output directory, preserving relative paths. `XcodeWorkspace` lists available schemes and asks Xcode for build settings using a temporary scheme with one entry per native target. Ordinary app scheme queries can omit dependency targets. Only the staged workspace receives the temporary scheme. Evaluated settings supply additional supporting files, platform, module and executable paths.
+3. `TargetGraph` resolves owned dependencies to module identities and classifies each target. `WorkspaceDiscovery` selects schemes for graph roots and checks module, product, source and policy consistency. A preview stops here. A release writes the inventory to `discovery.json`.
+4. The release checks each protected module's source paths and every expected binary against the baseline build. A shared source needs evidence in every production module that compiles it. Files unique to test targets are left out of the compiler analysis and removed from the staged copy after filename membership checks.
+
+Only use trusted inputs. SwiftPM evaluates package manifests during discovery. Build scripts and package plug-ins execute with the caller's permissions.
+
+## From compiler records to source edits
+
+1. `WorkspaceBuild` builds each selected scheme into a common baseline DerivedData directory and compiler index store. Swift's per-file compilation and local indexing expose references inside functions. The transformed build uses a separate DerivedData directory and the project's ordinary compilation mode.
+2. `CompilationRecords` inventories every Swift source record in the non-system compilation units. `CompilerIndex` relates compiler symbol identities (USRs) to exact source tokens. A file compiled into two targets may have different bindings at the same location. The index retains both and marks locations with incomplete evidence. It also checks indexed consumers outside the selected inputs.
+3. `SourceCatalog` records the original UTF-8 bytes, syntax token ranges, declaration policies and potential reference sites. `DeclarationPolicy` recognizes the preservation annotation, caller-visible argument labels, stored fields and compiler entry points. `ResourceNames` reads Interface Builder connections and extension principal classes. `MacroPeerNames` reads the prefix and suffix rules on attached macro declarations.
+4. `RenamePlanner` groups identities that share a physical token or an override or witness relationship. Every member must permit the same edit. An external protocol requirement fixes the group's name. A source reference without a compiler binding can also exclude an otherwise eligible declaration. Compiler-reported generated peers with handwritten callers derive their replacement from the renamed host.
+5. The planner allocates group names in stable USR order using HMAC-SHA-256 and a fresh random seed per run. It reserves existing identifiers, each new name and the derived peer names. `SourceCatalog` applies each physical edit once after checking the input bytes. Function argument labels can move with a uniquely bound owned signature. The planner keeps dispatch contracts and unresolved signatures stable. A single-name parameter can acquire a separate internal name when its caller-visible label stays fixed.
+
+An attached macro expands again during the transformed build. Generated syntax at an attribute is distinct from a handwritten reference to its generated API. Use a project-provided `@PreserveName` marker on declarations whose spellings form part of a database, serialization or runtime contract. The default keeps the type, stored field and case names. `@PreserveName(recursive: false)` keeps just the type name. `@PreserveMemberNames` keeps only the field and case names. Methods, locals and references inside that type can still be transformed.
+
+The compiler only indexes active conditional compilation branches. When all branches contain the same simple call with reference arguments and exactly one branch resolves to an owned function, `RepeatedConditionalCalls` can apply its bindings to an unbound copy. Distinct calls, declarations and closures do not qualify.
+
+The compiler can assign multiple roles to one source token. A shorthand optional binding reads the previous value and introduces a new local. When the index identifies both declarations, the planner can assign them different names and write an explicit initializer. A concrete type marked `@InferredAssociatedType` can satisfy its associated type through a separate witness. The protector releases only that associated-type relationship and the verified build checks inference.
+
+`MacroIdentifiers` follows a marker's compiler binding to the plug-in that defines it. The plug-in can refer to a named declaration or a simple property marked `@MacroInput`, or to cases of an enum marked `@MacroInputCases`. Every marked declaration must have an indexed definition and a matching `TokenSyntax.identifier` literal in that plug-in. The shared spelling joins their base names. Their call signatures remain independent unless the compiler links them through other uses or requirements.
+
+## Protected diagnostics
+
+`StandardLogging` uses resolved compiler identities to distinguish Swift and Apple logging APIs from unrelated user functions. `LiteralTemplate` replaces each static portion of an interpolated message, leaving the original expressions and privacy controls intact. `LogFormat` retains supported printf conversions including argument order and privacy modifiers. Unsupported arguments are listed in `logging.json`.
+
+`LoggingPolicy` selects macro declarations by their external implementation. `ProtectedLogging` reads the original call sites, including conditional branches in indexed files. `LiteralTemplate` separates the literal parts from the expressions that produce values. The edits cover only the literal portions so references inside expressions remain available to the compiler-driven rename pass. Freestanding macro argument labels follow the corresponding indexed overload.
+
+Custom logging macros need a compatible plug-in in the project. The version 1 convention reserves the prefix `~sp1:`. Adding annotations alone cannot teach a plug-in to interpret the rewritten arguments.
+
+- A logger declaration takes a subsystem member followed by an optional string category. The staged category becomes `~sp1:S…:C…`, with separate subsystem and category IDs.
+- A message macro takes a literal message, optionally preceded by a log level written as a member. Its staged literal starts with `~sp1:E…` and retains the original interpolation expressions. A plug-in can read that marker to emit the event ID and runtime fields.
+- For formatted fields, `decode-log` expects a separator before the first field and after each field. The separator is the last eight hexadecimal digits of the event ID between vertical bars. Preserve OSLog privacy modifiers. The same separator appearing inside a formatted value can make decoding ambiguous.
+- For file output, the decoder also accepts the event ID followed by a Base64-encoded JSON array of strings enclosed in square brackets. Base64 provides framing only. Anyone with the file can read those values.
+
+`DiagnosticIDs` derives separate 96-bit identifiers for subsystems, categories, events and files from the naming seed. The event identity includes the original template, severity and source position. The offline decoder looks up the event in the private JSON mapping. A release never needs a mapping key.
+
+`SourceFilenames` works from the pre-edit target inventory. It resolves Xcode references against their groups, moves each physical Swift file once and compares each target's resulting membership with its original set after substitution. Swift entry points using `main.swift` keep their physical filename and receive a `#sourceLocation` alias. The private reports use input paths, so a retained-name report still leads to the original declaration.
+
+## Runtime strings
+
+`ProtectedStrings` visits each indexed production source once, including shared files. Logging edits take precedence. `LiteralSelector` combines source context, SQL recognition and project rules. `SourceContracts` reads annotations in the source copy. `ArgumentContracts` binds a selected parameter to its compiler identity so unrelated overloads stay independent. It records a decision for each Swift string expression, including inactive branches in those files. The inventory excludes implicit raw values, generated code, resource files and strings that Swift parses as attribute syntax instead of expressions.
+
+The project supplies `#protectString` and `#preserveString` macros that each expand to their input expression. Selection runs before macro expansion on the staged sources. Explicit preservation wins over automatic selection. An explicit request can select a runtime String outside the automatic rules. Restricted contexts include attributes, enum raw values, parameter defaults, source-capturing macros and inlinable functions. The selector uses syntax and configured API conventions. Review new overloads, custom literal types and calls that rely on a literal for localization or database binding.
+
+`LiteralTemplate` uses SwiftParser to decode static segments. A static value becomes a reference. For an interpolated string only the original literal portions and delimiters change. Each nonempty part becomes an interpolation of a generated value. The original expressions retain their order, and name edits inside them still use the original byte offsets. The catalog rejects overlapping edits and verifies authored declarations before appending the generated private storage.
+
+`StringLiteralStorage` deduplicates exact UTF-8 bytes within a physical file and uses a fresh key per file. CryptoKit seals each distinct part using AES-256-GCM and a random nonce. The protector checks every encoded part by opening it and comparing bytes. The generated Swift opens authenticated values on first access, or on each access in configured directories. Authentication or UTF-8 failure stops execution. This avoids executing corrupted queries. The ciphertext and keys change with every run. Anyone able to inspect this code or the running app can recover the values.
+
+## Distribution audit
+
+The optional `semanticAudit` policy adds the same local scanner used by `swift-protect audit`. The release scans the app bundles selected by the product plan. This excludes detached host tools and duplicate build products. A plan without an app scans its listed binaries. The existing product checks continue to inspect the full plan.
+
+### Source evidence
+
+Before rewriting, `AuditSources` relates original spellings to retained declarations, nonlocal renamed declarations and literal sites. It uses the same Swift syntax and selection decisions as string protection. Context such as a database argument, coding key, preference or notification supplies a clue to the literal's role. The optional `auditSources` field in the local mapping indexes those facts by SHA-256 of the exact UTF-8 value. It adds no plaintext literal catalog. The hashes alone could still be guessed, so keep the mapping private.
+
+The scanner also uses original compiler identities and logging evidence. It checks for generated aliases or event IDs before accepting a supplied mapping. An observed marker is a consistency check for the supplied release. Only distribute the app and keep release evidence private. The string verifier can identify a diagnostic supplied by a package object. Its attribution is bound to the executable digest and byte offset. Rebuilding or signing an image can require another review.
+
+When filename protection is enabled, the standalone and build checks use the same rules for matching original Swift filenames. Module-qualified file IDs from dependencies and absolute paths that identify different sources are excluded. Older mappings lack an explicit module list, so only modules with renamed symbols can be identified by short file ID.
+
+### Shipped files
+
+`Distribution` normalizes paths to the app name and its contents. Archive scans read apps under `Products/Applications`. IPA scans read `Payload/*.app` without expanding files on disk. The ZIP reader accepts stored and deflated entries with UTF-8 paths, validates the directory, local headers, sizes and checksums, and rejects encryption, special files, split archives and ZIP64. The per-entry limit is 512 MiB and the total payload limit is 4 GiB. Use the unpacked app for larger distributions. Broken or external links in local bundles, missing app executables and malformed images stop the scan.
+
+`MachOImage` traverses load commands in 32-bit and 64-bit slices. Section offsets in reports are absolute file offsets. `DistributionText` reads UTF-8 string tables, Objective-C names, Swift reflection and type sections, OSLog strings, constants, UTF-16 string sections and symbol strings. It parses JSON and property lists including binary plists, scans ordinary text by line and looks for UTF-8 strings in other resources. Structured values carry logical locations because encoding can change the relation to file bytes. The scanner does not decode arbitrary asset formats or recover strings assembled by executable code.
+
+### Interpretation
+
+Shared SQL is a special case. Before rewriting, the protector records digests and counts for automatically selected SQL also present in images outside the owned product plan. Records are scoped to an exact payload path and Mach-O section. The final scan attributes up to that count to the additional image. Extra occurrences, new paths and copies in owned targets receive no exemption. This rule cannot override `#protectString` or a forbidden text policy.
+
+Explicit forbidden text is checked in file bytes as UTF-8 and both UTF-16 byte orders, and in decoded resource values. The semantic classifier checks recognizable values and exact source matches. The separate product checks inspect raw bytes, linked identities and diagnostics. Classified SQL and diagnostic previews are withheld. The report still contains identifiers, paths, hosts, source locations and review reasons. Source matches are possible origins. The first twelve are shown and all contribute to the review identity.
+
+`AuditReview` compares finding IDs, carries forward reasoned decisions and evaluates the selected enforcement policy. A baseline cannot turn an unresolved item into an approved one. An explicit review file overrides the baseline's approvals. Unknown or obsolete decisions are listed in `unusedReviewIDs`. A successful standalone report only covers this audit. It carries no claim about the build, runtime behavior, signatures or platform distribution eligibility.
+
+## Verification and release evidence
+
+`ReleasePipeline` rebuilds production schemes with Xcode distribution postprocessing and private dSYMs. `LinkedProduct` finds the executable and its UUID-matched dSYM. The dSYM supplies linked names that Xcode stripped from the distributed binary. `LinkedIdentityInspection` compares their Swift symbol manglings with the original build and compares exported App Intents metadata when either bundle contains it. A changed action, identifier, parameter or value fails verification. Ordering of protocol conformances is insignificant. Each protocol's metadata stays associated with its identifier.
+
+`DiagnosticInspection` scans each rebuilt executable independently of the symbol inspection. It records only IDs for string matches. It looks for original NUL-terminated Swift filenames, whole short static messages and the longest literal part of messages with at least 16 bytes in that part. Original file or template matches block the receipt. Exact category word matches are review items because the same word may have a separate meaning.
+
+`StringAudit` writes source decisions to `strings.json` before rebuilding. It retains plaintext only in memory for `StringInspection`. The product scan looks for every static value and each interpolated part of at least 16 UTF-8 bytes. Short static values require surrounding NUL bytes to count as matches. The independent SQL scan classifies NUL-terminated UTF-8 strings of at least seven bytes. It reports offsets even for queries from external libraries. These scans cannot establish that every runtime representation is concealed.
+
+Each match blocks verification unless every corresponding site is an automatic diagnostic and the build supplies evidence for another source. For short diagnostic words, `DiagnosticStringOrigin` checks each offset against Objective-C class and method names and Swift reflection strings in the executable's Mach-O section table. For longer diagnostics, it inspects the executable's Xcode link file list. A matching external package object is recorded only when no local object or recognized owned module in that list contains the text. Unresolved inputs or ambiguous lists prevent that exemption. Explicitly protected text and SQL always block verification when matched.
+
+The release writes coverage and exclusion counts, a plaintext `mapping.json` and a per-product inspection report. `ReleaseMapping` creates the mapping with mode 0600 in a mode 0700 release directory and publishes it by atomic rename. Only `import-mapping` accepts a key file for one-way migration of legacy encrypted data. `verified.json` is written last. A failed run retains its diagnostic output. When replacing a marked release, `ReleaseDestination` builds into a new sibling directory and swaps it into place only after verification. Symbolication also needs the dSYM for the distributed binary.
+
+An index describes the selected build variants. Unbuilt sources contribute lexical evidence. Runtime-generated strings, external data and binary-only clients may require explicit preservation. Local variables and declarations removed by the optimizer can have no standalone linked symbol. Compilation and product inspection establish build and linkage properties. Data migration and runtime behavior require separate validation.

@@ -1,0 +1,132 @@
+# swift-protect
+
+`swift-protect` is a Swift source obfuscator for Xcode projects and workspaces. It uses the Swift compiler index to rename declarations and their references across targets, rewrites selected string literals and log messages, then rebuilds the protected copy and inspects the resulting binaries.
+
+Your original checkout stays in place. Each run produces a separate workspace or project that you can open, sign and archive in Xcode.
+
+## Try the included workspace
+
+Use a Mac with full Xcode selected. The package targets macOS 14 or later and declares Swift tools version 6.2. The first build may download the dependencies pinned in `Package.resolved`. Only process trusted projects, since Xcode and SwiftPM can execute their scripts, plug-ins and manifests.
+
+Run these commands from the repository root.
+
+```sh
+swift build -c release
+.build/release/swift-protect inspect Examples/Workspace/Demo.xcworkspace
+.build/release/swift-protect protect Examples/Workspace/Demo.xcworkspace -o Releases
+```
+
+The example has two frameworks and a command-line client. `inspect` prints the target and product plan. `protect` builds the three products, creates a directory under `Releases/` and prints the path to the rewritten workspace. The test target is excluded.
+
+For command help, run `.build/release/swift-protect -h` or `.build/release/swift-protect protect -h`. The remaining examples assume that `swift-protect` is on your `PATH`. In zsh, run `source <(swift-protect completions zsh)` after `compinit` to enable completion.
+
+## Protect an app
+
+```sh
+swift-protect protect MyApp.xcworkspace -o ../Protected
+```
+
+Pass the `.xcodeproj` instead if your app builds directly from a project. Xcode supplies the target graph and build settings. The default configuration is `Release`. Each run uses fresh random names. You can use the defaults without a profile, mapping key or environment variables.
+
+1. **Before the build**, check which names your app depends on at runtime. Public names can change when consumers are rebuilt together. Preserve names used by external callers, database migrations, serialized data, reflection and string lookups. See [source contracts](#source-contracts).
+2. **After verification**, open the project or workspace printed by the command under `source/`. Exercise the protected app, including upgrades from existing installations. The verification builds have signing disabled. Use your normal signing settings to archive the protected copy.
+3. **Before distribution**, audit the actual archive or exported app with the matching release directory. Keep the mapping, reports and archive dSYMs private for debugging and log decoding.
+
+`-o` selects a parent directory. The default is the current directory. Each run creates `Release-YYYYMMDD-HHMMSS` and adds a numeric suffix on collision. To choose a fixed path for a candidate build, use `--release-dir`.
+
+```sh
+swift-protect protect MyApp.xcworkspace --release-dir ../Protected/Candidate
+swift-protect audit MyApp.xcarchive --release ../Protected/Candidate -o archive-audit.json
+swift-protect decode-log --release ../Protected/Candidate device.log
+```
+
+Adding `-f` to `--release-dir` replaces a marked protector directory after successful verification. **Replacement discards the previous mapping.** Keep a separate directory for every distributed version.
+
+Both `audit` and `decode-log` accept `--mapping path/to/mapping.json` in place of `--release`. The decoder reads a UTF-8 file or standard input. To convert a legacy encrypted mapping once, run `swift-protect import-mapping old.aesgcm --key-file old-base64-key -o mapping.json`.
+
+## Understand the output
+
+A successful run writes `verified.json` after the build and verification checks pass. A failed run can leave a partial directory for diagnosis. The release directory contains sensitive data, including a build of the original code. Distribute only the signed app produced from the protected sources.
+
+| Path | Purpose |
+| --- | --- |
+| `source/` | The rewritten checkout to open in Xcode. |
+| `mapping.json` | Original names, source locations and log templates for this release. Stored locally as plaintext with owner-only permissions. |
+| `verified.json` | Verified schemes and products, plus counts of renamed declarations and edited tokens. |
+| `semantic-audit.json` | Readable information found in the products, its location and which findings need review. |
+| `discovery.json` | The modules, source membership, products and dependencies discovered for this build. |
+| `coverage.json`, `exclusions.json`, `retained-names.json` | Rename coverage and the reasons individual names stayed unchanged. |
+| `logging.json`, `strings.json` | Log arguments left unchanged and selection decisions for string literals. |
+| `inspection.json`, `diagnostics.json` | Checks for original compiler identities, source filenames and log messages. |
+
+For a summary of retained names, run `python3 Scripts/review-retained-names.py ../Protected/Candidate --summary`.
+
+### Review an audit
+
+Open [the local report viewer](Scripts/review-audit.html) in a browser and choose `semantic-audit.json`. Confirmed violations block verification. Potential disclosures are flagged for review. Use `--require-review` to block on pending decisions too.
+
+Export your decisions from the viewer and pass `--reviews decisions.json`. Use `--baseline previous-audit.json` to compare findings and carry over reasons for matching IDs. An explicit review file replaces the carried decisions. Reviews cannot waive blocking violations.
+
+The standalone `audit` command accepts an `.app`, `.xcarchive` or `.ipa`. Without a mapping it provides a general inventory. A mapping adds source correlation. A matching release identifier alone cannot authenticate an entire distribution.
+
+## Source contracts
+
+The index covers the selected build variants. Files used only by test targets are excluded. A file shared with a production target stays in scope. An external binary consumer, runtime-generated key or old database can depend on names that the compiler cannot identify.
+
+### Preserve a name
+
+A project can supply its own marker macros or use the `preserve` list in the optional settings file. This package ships the command-line tool. Marker macros belong to the project being protected.
+
+| Marker | Names retained |
+| --- | --- |
+| `@PreserveName` on a type | The type, its stored instance fields and its enum cases. |
+| `@PreserveName(recursive: false)` on a type | Only the type name. |
+| `@PreserveMemberNames` | The stored fields and cases, leaving the type eligible for renaming. |
+| `@PreserveName` on a member | The member name and, for functions, the argument labels. Use the nonrecursive form to preserve just the base name. |
+
+### Select a string argument
+
+SQL, supported diagnostic APIs, GRDB migration identifiers and selected standard arguments are protected automatically. To select a parameter in your own API, place a comment above the declaration, including any documentation, attributes and modifiers.
+
+```swift
+// swift-protect: diagnostic message
+func report(_ message: String) {
+    print(message)
+}
+
+// swift-protect: argument key
+func lookup(named key: String) -> String? {
+    Bundle.main.path(forResource: key, ofType: "json")
+}
+```
+
+The annotation uses the parameter's local name. Choose a unique external label or the first unlabeled parameter. The compiler must resolve the call to the annotated declaration. A `diagnostic` selects diagnostic text and an `argument` selects a private string value. Place `// swift-protect: on-demand-directory` in a Swift file to use uncached decryption throughout its directory tree.
+
+The app can recover protected literals at runtime. Keep credentials out of the app. Obfuscation also cannot guarantee that every spelling or representation of a value disappears from a binary.
+
+### Logging and macros
+
+Supported literal arguments to `print`, `debugPrint`, `NSLog`, `os_log` and `Logger` become event IDs. Interpolation expressions, supported formatting directives and OSLog privacy modifiers stay at the call site. Put `// swift-protect: preserve-log` immediately above a standard call whose output must stay readable. Review `logging.json` for nonliteral arguments, explicit output streams and unsupported formats. Runtime values can still appear in logs.
+
+Projects with custom macros can opt into the [macro conventions](arch.md#protected-diagnostics).
+
+- For a compatible logging plug-in, mark one external macro declaration with `// swift-protect: logger` and another with `// swift-protect: message`. Wrappers sharing their implementations inherit the roles. Use `// swift-protect: level warning` on a shorthand macro.
+- Use `// swift-protect: source-text` for a macro that exposes its argument's source. Use `// swift-protect: string-markers` on one declaration of the shared implementation behind `#protectString` and `#preserveString` to select or exempt individual literal expressions.
+- `@MacroInput` and `@MacroInputCases` connect handwritten names to explicit `TokenSyntax.identifier` literals in an owned plug-in. Fixed `named(...)` outputs with matching identifier tokens and compiler evidence are discovered automatically.
+
+## Optional settings
+
+Use `--configuration AppStore` for a custom build configuration. Override the inferred platform with `--platform` or `--destination`. Use `--source-root` when dependencies extend beyond the inferred common directory. For offline builds `--package-cache` selects an already resolved Xcode `SourcePackages` directory.
+
+For persistent exceptions, place `.swift-protect.json` beside the project or workspace, or supply `--config path.json`. This example adds a build script input, selects a scheme, preserves a name across modules and blocks a staging hostname.
+
+```json
+{
+  "additionalInputs": ["BuildSupport"],
+  "schemeOverrides": {"MyApp": "MyApp Distribution"},
+  "preserve": ["LegacyDocument"],
+  "semanticAudit": {"forbiddenText": ["private-staging.example"]}
+}
+```
+
+Staged inputs and `nonProductDirectories` use paths relative to the source root. Only unused development sources can be listed as non-product directories. Additional overrides include `sourceTextMacros`, `macroGeneratedNames`, `protectedLogging` and `protectedStrings`. Unknown settings fail the command. See [architecture and limitations](arch.md) for details of each check.

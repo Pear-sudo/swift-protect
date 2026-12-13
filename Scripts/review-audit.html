@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Distribution audit</title>
+<style>
+:root{--ink:#182a31;--muted:#536b72;--border:#d6e0e2;--accent:#006d65;--paper:#fff;--bg:#f2f6f6;--dark:#102f37;--red:#a13630;--amber:#944f05}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header{background:var(--dark);color:white;border-top:4px solid #45c6a7}
+header>div,main{max-width:1540px;margin:auto;padding:24px 3vw}
+header>div,.flex,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header>div,footer,.apart{justify-content:space-between}
+h1,h2,h3,p{margin:0}
+h1{font-size:25px;letter-spacing:-.5px;font-weight:620}
+h2{font-size:18px;line-height:1.3;margin-bottom:10px;overflow-wrap:anywhere}
+h3,.eyebrow{font-weight:680;text-transform:uppercase;letter-spacing:.08em;font-size:11px;color:var(--muted)}
+h3{margin:20px 0 7px}
+header p{font-size:14px;color:#bdced2;margin-top:4px}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--border);border-radius:6px;padding:9px 12px;max-width:100%}
+button,.button{cursor:pointer;font-size:14px;font-weight:600}
+button:hover,.button:hover{filter:brightness(.96)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #20ada8;outline-offset:2px}
+#load{position:absolute;opacity:0;width:1px;height:1px}
+.button{border:1px solid #709298;padding:9px 12px;border-radius:6px}
+.button:focus-within{outline:3px solid #58e7d5}
+#export{background:#a0efda;color:#143d38;border-color:transparent}
+#message{color:var(--red);margin-bottom:12px}
+#empty{padding:64px 20px;text-align:center}
+#empty p{font-size:16px;margin:12px auto;max-width:580px;color:var(--muted)}
+#run{font-size:14px;margin-bottom:16px}
+#state{font-weight:700}
+#coverage,#counts,footer,.note,small{color:var(--muted)}
+nav{gap:0;border-bottom:1px solid var(--border)}
+nav button{background:transparent;padding:14px 18px;border:0;border-radius:0;color:var(--muted);border-bottom:3px solid transparent}
+nav button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+nav strong{font-variant-numeric:tabular-nums;font-size:21px;font-weight:600;margin-left:8px}
+.filters{margin:16px 0;gap:8px}
+input[type=search]{flex:1;min-width:230px}
+.grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(340px,1fr);gap:16px;align-items:start}
+.panel{background:var(--paper);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+#detail{padding:20px 22px;max-height:74vh;overflow:auto;position:sticky;top:12px}
+#items{max-height:65vh;overflow:auto}
+#items button{border:0;border-top:1px solid #e7eeee;width:100%;background:transparent;display:grid;grid-template-columns:65px minmax(0,1fr) auto;text-align:left;align-items:baseline;gap:10px;border-radius:0;padding:11px 14px;font-weight:500}
+#items button[aria-pressed=true]{background:#e4f5f0;box-shadow:inset 4px 0 var(--accent)}
+#items button:hover{background:#f2f7f7}
+#items button:focus-visible{outline-offset:-3px}
+#items small,.truncate{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+small,footer,.note{font-size:13px;font-weight:400}
+.tag{font-size:11px;text-transform:uppercase;letter-spacing:.03em;font-weight:660;color:var(--muted)}
+.high{color:var(--red)}.medium{color:var(--amber)}.new{color:var(--accent)}
+.line{padding:9px 0;border-bottom:1px solid #e3ebec;overflow-wrap:anywhere}
+.line small{display:block;margin-top:2px}
+code{font:13px/1.55 ui-monospace,monospace;overflow-wrap:anywhere}
+#detail code{display:block;background:var(--bg);padding:10px;border-radius:5px;margin:8px 0}
+#detail textarea{width:100%;resize:vertical;min-height:74px;margin:6px 0}
+.primary{background:var(--accent);color:white}
+#detail .note{margin:9px 0}
+#detail strong{overflow-wrap:anywhere}
+footer,#counts{padding:10px 14px;font-size:13px}
+footer{border-top:1px solid var(--border)}
+footer button{padding:5px 10px}
+#help{margin:16px 0}
+@media(max-width:950px){.grid{grid-template-columns:1fr}#detail{max-height:none;position:static}#items{max-height:42vh}nav button{padding:7px 10px}nav strong{font-size:15px}}
+</style>
+<header><div>
+  <div><h1>Distribution audit</h1><p id="subtitle">WorkspaceProtector · Local review</p></div>
+  <div class="flex">
+    <label class="button"><input id="load" type="file" accept=".json,application/json">Open report</label>
+    <button id="export" disabled>Export decisions</button>
+  </div>
+</div></header>
+<main>
+  <p id="message" role="alert"></p>
+  <section id="empty" class="panel">
+    <h2>Open a semantic audit report</h2>
+    <p>Choose <code>semantic-audit.json</code> from a protected release or a report saved by <code>swift-protect audit</code>.</p>
+    <p>Your report stays in this browser. You can review findings, record reasons and export your decisions for the next audit.</p>
+  </section>
+  <section id="report" hidden>
+    <div id="run" class="flex apart">
+      <div><span id="state"></span> &nbsp; <span id="coverage"></span></div>
+      <span id="changes"></span>
+    </div>
+    <nav id="tabs" aria-label="Review status"></nav>
+    <div class="flex filters">
+      <input type="search" id="query" placeholder="Search by name, file, section or ID" aria-label="Search findings">
+      <select id="scope" aria-label="File scope"><option value="">All files</option></select>
+      <select id="signal" aria-label="Signal"><option value="">All signals</option></select>
+      <select id="change" aria-label="Change"><option value="">All changes</option><option value="new">New</option><option value="unchanged">Unchanged</option></select>
+    </div>
+    <div class="grid">
+      <section class="panel"><div id="counts" aria-live="polite"></div><div id="items"></div>
+        <footer><span id="page"></span><div class="flex"><button id="prev">Previous</button><button id="next">Next</button></div></footer>
+      </section>
+      <aside id="detail" class="panel" aria-label="Finding details"></aside>
+    </div>
+    <p class="note" id="help">Decisions are local until exported. Pass the downloaded file with <code>--reviews</code> on the next audit.
+       The recorded result above reflects the original run. A new audit is required to apply decisions.</p>
+  </section>
+</main>
+<script id="embedded" type="application/json">null</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const count = n => n.toLocaleString("en-US");
+const label = value => value.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/^./,c=>c.toUpperCase()).replace(/^Sql /,"SQL ").replace(/^Objc /,"Objective-C ");
+const basename = file => file.split("/").pop();
+function element(tag, text, className="") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+const tabs = {block:"Blocking",review:"Pending",reviewed:"Reviewed",inform:"Informational",all:"All"};
+const perPage = 60;
+let data, filtered=[], page=0, tab, dirty=false;
+const decisions = new Map();
+function status(row) {
+  return row.action === "review" && decisions.has(row.id) ? "reviewed" : row.action;
+}
+function chooseTab(name) {
+  tab=name;
+  refresh();
+}
+function choices(id, values) {
+  const select=byId(id);
+  select.length=1;
+  for (const value of [...new Set(values)].sort()) select.add(new Option(label(value),value));
+  select.value="";
+}
+function loadReport(report) {
+  if (report.version !== 1 || !Array.isArray(report.findings) || !Array.isArray(report.files) ||
+      !report.findings.every(row=>row.locations?.length && Array.isArray(row.sources) && /^[a-f0-9]{64}$/.test(row.id))) {
+    throw new Error("Select a version 1 WorkspaceProtector semantic audit report.");
+  }
+  const s=report.summary;
+  data=report;
+  dirty=false;
+  decisions.clear();
+  for (const row of data.findings) {
+    if (row.action==="review" && row.reviewReason) decisions.set(row.id,row.reviewReason);
+    row.search=[row.preview,row.id,label(row.signal),...row.locations.flatMap(x=>[x.file,x.section]),
+                ...row.sources.flatMap(x=>[x.file,x.reason])].join(" ").toLowerCase();
+  }
+  byId("subtitle").textContent=[...new Set(data.files.map(x=>x.path.split("/")[0]))].join(", ")+" · "+s.images+" images · "+s.resources+" resources";
+  byId("state").textContent=report.matchedReleaseMarker===false ? "Mapping mismatch" : report.passed ? "Audit passed" : "Audit blocked";
+  byId("state").className=report.passed ? "new" : "high";
+  byId("coverage").textContent=label(report.coverage)+(report.requiresReview ? " · Strict review" : "");
+  byId("changes").textContent=count(s.new)+" new   ·   "+count(s.unchanged)+" unchanged   ·   "+count(s.resolved)+" resolved";
+  byId("query").value="";
+  byId("change").value="";
+  choices("scope",data.files.map(x=>x.scope));
+  choices("signal",data.findings.map(x=>x.signal));
+  byId("export").disabled=false;
+  byId("report").hidden=false;
+  byId("empty").hidden=true;
+  byId("message").textContent="";
+  chooseTab(s.blocking ? "block" : s.pendingReview ? "review" : "all");
+}
+function refresh() {
+  const totals={block:0,review:0,reviewed:0,inform:0,all:data.findings.length};
+  for (const row of data.findings) totals[status(row)]++;
+  const nav=byId("tabs");
+  nav.replaceChildren();
+  for (const [key,title] of Object.entries(tabs)) {
+    const button=element("button",title);
+    button.append(element("strong",count(totals[key])));
+    button.setAttribute("aria-pressed",key===tab);
+    button.onclick=()=>chooseTab(key);
+    nav.append(button);
+  }
+  const [query,scope,signal,change]=["query","scope","signal","change"].map(id=>byId(id).value);
+  const needle=query.trim().toLowerCase();
+  filtered=data.findings.filter(x=>(tab==="all" || status(x)===tab) &&
+    (!signal || x.signal===signal) && (!scope || x.locations.some(l=>l.scope===scope)) &&
+    (!change || x.change===change) && x.search.includes(needle));
+  page=0;
+  drawPage();
+}
+function drawPage() {
+  const start=page*perPage;
+  const rows=filtered.slice(start,start+perPage);
+  const list=byId("items");
+  list.replaceChildren();
+  byId("counts").textContent=count(filtered.length)+" matching findings";
+  for (const row of rows) {
+    const button=element("button","");
+    const title=element("span",row.preview || label(row.signal),"truncate");
+    title.append(element("small",[row.preview ? label(row.signal) : null,basename(row.locations[0].file),
+       row.locations.length>1 ? "+"+(row.locations.length-1)+" more" : null].filter(Boolean).join(" · ")));
+    button.append(element("span",label(row.priority),"tag "+row.priority),title,element("span",row.change==="new" ? "New" : "","tag new"));
+    button.onclick=()=>showDetail(row,button);
+    list.append(button);
+  }
+  byId("page").textContent=rows.length ? count(start+1)+"–"+count(start+rows.length)+" of "+count(filtered.length) : "";
+  byId("prev").disabled=page===0;
+  byId("next").disabled=start+rows.length>=filtered.length;
+  list.scrollTop=0;
+  showDetail(rows[0],list.firstChild);
+}
+function showDetail(row,button) {
+  const panel=byId("detail");
+  panel.replaceChildren();
+  panel.scrollTop=0;
+  for (const item of byId("items").children) item.setAttribute("aria-pressed",item===button);
+  if (!row) {
+    panel.append(element("h2","No matching findings"),element("p","Change the filters or select another status.","note"));
+    return;
+  }
+  panel.append(element("p",tabs[status(row)]+" · "+label(row.priority)+" priority","eyebrow"),
+               element("h2",label(row.signal)));
+  if (row.preview) panel.append(element("code",row.preview));
+  else panel.append(element("p","Text omitted. Inspect the listed file using the available line, byte offset or source location.","note"));
+  if (row.action==="review") decisionForm(panel,row);
+  if (row.action==="block") panel.append(element("p","This finding requires a fix. Review decisions cannot waive a blocking policy.","high"));
+  panel.append(element("h3","Where it appears"));
+  for (const item of row.locations) {
+    const line=element("div",item.file,"line");
+    const position=Number.isInteger(item.firstByteOffset) ? " · byte "+item.firstByteOffset :
+                   Number.isInteger(item.firstLine) ? " · line "+item.firstLine : "";
+    line.append(element("small",label(item.scope)+" · "+item.section+position+" · "+count(item.occurrences)+"×"));
+    panel.append(line);
+  }
+  panel.append(element("h3","Possible origins"));
+  if (!row.sources.length) panel.append(element("p","No matching source location in the supplied evidence.","note"));
+  for (const source of row.sources) {
+    const site=source.file ? source.file+":"+source.line+":"+source.column : label(source.role);
+    const line=element("div",site,"line");
+    line.append(element("small",label(source.role)+" · "+source.reason));
+    panel.append(line);
+  }
+  if (row.sources.length<row.originCount) panel.append(element("p","Showing "+row.sources.length+" of "+row.originCount+" origins.","note"));
+  panel.append(element("h3","Finding ID"),element("code",row.id));
+}
+function decisionForm(panel,row) {
+  const reason=element("textarea","");
+  reason.placeholder="Why is this exposure acceptable?";
+  reason.setAttribute("aria-label","Review reason");
+  reason.value=decisions.get(row.id)||"";
+  const save=element("button",decisions.has(row.id) ? "Update reason" : "Accept finding","primary");
+  save.disabled=!reason.value.trim();
+  reason.oninput=()=>{save.disabled=!reason.value.trim()};
+  const controls=element("div","","flex");
+  function update(value) {
+    if (value) decisions.set(row.id,value);
+    else decisions.delete(row.id);
+    dirty=true;
+    refresh();
+    byId("message").textContent="Local decisions changed. Export them before closing this page.";
+  }
+  save.onclick=()=>update(reason.value.trim());
+  controls.append(save);
+  if (decisions.has(row.id)) {
+    const revoke=element("button","Revoke");
+    revoke.onclick=()=>update("");
+    controls.append(revoke);
+  }
+  panel.append(element("h3","Review decision"),reason,controls);
+}
+for (const id of ["query","scope","signal","change"]) byId(id).oninput=refresh;
+byId("prev").onclick=()=>{page--; drawPage()};
+byId("next").onclick=()=>{page++; drawPage()};
+byId("load").onchange=async event=>{
+  const file=event.target.files[0];
+  event.target.value="";
+  if (!file || (dirty && !confirm("Discard unexported decisions?"))) return;
+  try { loadReport(JSON.parse(await file.text())) }
+  catch (error) { byId("message").textContent=error.message }
+};
+byId("export").onclick=()=>{
+  const records=Array.from(decisions,([id,reason])=>({id,reason}));
+  const link=document.createElement("a");
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(records,null,2)+"\n"],{type:"application/json"}));
+  link.download="audit-reviews.json";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+  dirty=false;
+  byId("message").textContent="";
+};
+window.addEventListener("beforeunload",event=>{
+  if (dirty) {event.preventDefault();event.returnValue=true}
+});
+const embedded=JSON.parse(byId("embedded").textContent);
+if (embedded) loadReport(embedded);
+</script>
+</html>
