@@ -25,7 +25,8 @@ extension ProtectorCommand {
         protect|inspect)
           opts+=("${project[@]}" '1:workspace or project:_files -g "*.(xcworkspace|xcodeproj)"')
           if [[ $command = protect ]]; then
-            opts+=("${review[@]}" '(-o --output --release-dir)'{-o,--output}'[output parent]:parent:_files -/'
+            opts+=("${review[@]}" '--no-sign[disable signing for the protected build]'
+                   '(-o --output --release-dir)'{-o,--output}'[output parent]:parent:_files -/'
                    '(-o --output)--release-dir[exact release directory]:directory:_files -/' '(-f --force)'{-f,--force}'[replace verified release]')
           fi ;;
         audit)

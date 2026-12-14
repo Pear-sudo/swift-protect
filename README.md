@@ -26,11 +26,13 @@ For command help, run `.build/release/swift-protect -h` or `.build/release/swift
 swift-protect protect MyApp.xcworkspace -o ../Protected
 ```
 
-Pass the `.xcodeproj` instead if your app builds directly from a project. Xcode supplies the target graph and build settings. The default configuration is `Release`. Each run uses fresh random names. You can use the defaults without a profile, mapping key or environment variables.
+Pass the `.xcodeproj` instead if your app builds directly from a project. Xcode supplies the target graph and build settings. The default configuration is `Release`. Each run uses fresh random names.
+
+The protected build uses each target's Xcode signing settings. If a target requires signing, make sure the necessary certificates and provisioning profiles are available on the build machine. To verify the transformation without signing, add `--no-sign` to `protect`.
 
 1. **Before the build**, check which names your app depends on at runtime. Public names can change when consumers are rebuilt together. Preserve names used by external callers, database migrations, serialized data, reflection and string lookups. See [source contracts](#source-contracts).
-2. **After verification**, open the project or workspace printed by the command under `source/`. Exercise the protected app, including upgrades from existing installations. The verification builds have signing disabled. Use your normal signing settings to archive the protected copy.
-3. **Before distribution**, audit the actual archive or exported app with the matching release directory. Keep the mapping, reports and archive dSYMs private for debugging and log decoding.
+2. **After verification**, you can install the protected app directly on a device covered by its development profile. For example, the default iOS Release build puts the app in `VerifiedBuild/Build/Products/Release-iphoneos/`. Exercise the app, including upgrades from existing installations.
+3. **Before distribution**, archive the project or workspace under `source/` in Xcode. Audit the actual archive or exported app with the matching release directory. Keep the mapping, reports and archive dSYMs private for debugging and log decoding.
 
 `-o` selects a parent directory. The default is the current directory. Each run creates `Release-YYYYMMDD-HHMMSS` and adds a numeric suffix on collision. To choose a fixed path for a candidate build, use `--release-dir`.
 
@@ -51,6 +53,8 @@ A successful run writes `verified.json` after the build and verification checks 
 | Path | Purpose |
 | --- | --- |
 | `source/` | The rewritten checkout to open in Xcode. |
+| `IndexBuild/` | Original build for compiler analysis and comparison. Xcode signing is disabled. |
+| `VerifiedBuild/` | Protected build with project signing settings unless you passed `--no-sign`. |
 | `mapping.json` | Original names, source locations and log templates for this release. Stored locally as plaintext with owner-only permissions. |
 | `verified.json` | Verified schemes and products, plus counts of renamed declarations and edited tokens. |
 | `semantic-audit.json` | Readable information found in the products, its location and which findings need review. |

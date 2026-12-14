@@ -27,7 +27,6 @@ struct ReferenceClients: Codable {
 struct ReleasePolicy: Decodable {
     let workspace: String
     let nonProductDirectories: [String]?
-    let buildSettings: [String: String]?
     var packageCache: URL?
     enum BinaryCheck: String, Decodable { case originalSpellings, linkedIdentities }
     let binaryCheck: BinaryCheck?

@@ -26,6 +26,18 @@ enum Command {
     }
 }
 
+/// Inherit each target's signing settings unless the build must skip signing.
+enum BuildSigning {
+    case project, disabled
+
+    var overrides: [String] {
+        switch self {
+        case .project: return []
+        case .disabled: return ["CODE_SIGNING_ALLOWED=NO"]
+        }
+    }
+}
+
 struct WorkspaceBuild {
     let policy: ReleasePolicy
     let contracts: SourceContracts
@@ -66,7 +78,7 @@ struct WorkspaceBuild {
 
     func buildIndex() async throws -> CompilerIndex {
         let derived = stage.output.appendingPathComponent("IndexBuild")
-        try runSchemes(in: derived, settings: indexSettings(for: store))
+        try runSchemes(in: derived, settings: indexSettings(for: store) + BuildSigning.disabled.overrides)
         let records = try await CompilationRecords.read(store: store)
         try discovery.validateIndex(records.providers, in: stage, required: .protected)
         try discovery.validateProducts(in: derived.appendingPathComponent("Build/Products"))
@@ -84,12 +96,12 @@ struct WorkspaceBuild {
         }
     }
 
-    func verifyBuild() throws {
+    func verifyBuild(signing: BuildSigning) throws {
         // A normal macOS build can leave the linker's debug map in the executable.
         // Apply Xcode's distribution stripping after producing the private dSYM.
         let settings = ["COMPILER_INDEX_STORE_ENABLE=NO", "DEBUG_INFORMATION_FORMAT=dwarf-with-dsym",
                         "DEPLOYMENT_POSTPROCESSING=YES", "STRIP_INSTALLED_PRODUCT=YES"]
-        try runSchemes(in: verifiedBuild, settings: settings)
+        try runSchemes(in: verifiedBuild, settings: settings + signing.overrides)
     }
 
     private func indexSettings(for store: URL) -> [String] {
@@ -109,8 +121,7 @@ struct WorkspaceBuild {
         let workspace = XcodeWorkspace(stage: stage, policy: policy)
         for scheme in selection.schemes {
             print("build \(scheme) [\(derived.lastPathComponent)]")
-            let arguments = workspace.arguments(for: scheme, destination: selection.destination,
-                                                configuration: policy.configuration, derived: derived)
+            let arguments = workspace.arguments(for: scheme, destination: selection.destination, derived: derived)
             try Command.run("xcodebuild", ["-quiet"] + arguments + settings + ["build"], in: stage.source)
         }
     }

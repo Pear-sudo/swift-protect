@@ -6,6 +6,7 @@ struct ProjectInput {
     let root: URL
     let policy: ReleasePolicy
     let discovery: DiscoveryOptions
+    let verificationSigning: BuildSigning
     let config: URL?
 
     static func resolve(_ input: URL, options: CommandOptions) throws -> Self {
@@ -27,7 +28,8 @@ struct ProjectInput {
         let discovery = DiscoveryOptions(packageDestination: hostDestination, additionalInputs: overrides.additionalInputs,
                                          schemeOverrides: overrides.schemeOverrides)
         try discovery.validate()
-        let selection = Self(root: root, policy: policy, discovery: discovery, config: config)
+        let selection = Self(root: root, policy: policy, discovery: discovery,
+                             verificationSigning: options.has("--no-sign") ? .disabled : .project, config: config)
         return selection
     }
 
@@ -108,8 +110,8 @@ struct ProjectOverrides: Decodable {
                                    migrationFunctions: protectedStrings?.migrationFunctions,
                                    onDemandDirectories: protectedStrings?.onDemandDirectories, markerImplementation: nil)
         let policy = ReleasePolicy(workspace: workspace, nonProductDirectories: nonProductDirectories,
-                                   buildSettings: ["CODE_SIGNING_ALLOWED": "NO"], binaryCheck: .linkedIdentities,
-                                   literalNames: .annotatedContracts, sourceTextMacros: sourceTextMacros,
+                                   binaryCheck: .linkedIdentities, literalNames: .annotatedContracts,
+                                   sourceTextMacros: sourceTextMacros,
                                    macroGeneratedNames: macroGeneratedNames, protectedLogging: protectedLogging,
                                    protectedStrings: strings, semanticAudit: semanticAudit ?? AuditPolicy(),
                                    concealSourceFilenames: true, configuration: configuration, destination: destination,

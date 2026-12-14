@@ -1,7 +1,6 @@
 import Foundation
 
-/// Xcode must evaluate product settings with the same package pins, target
-/// overrides, destination and configuration used by the actual build.
+/// Discovery and compilation share package pins, destination and configuration.
 struct XcodeWorkspace {
     let stage: StagedRelease
     let policy: ReleasePolicy
@@ -16,11 +15,10 @@ struct XcodeWorkspace {
         return arguments
     }
 
-    func arguments(for scheme: String, destination: String, configuration: String, derived: URL) -> [String] {
-        let overrides = (policy.buildSettings ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+    func arguments(for scheme: String, destination: String, derived: URL) -> [String] {
         let selection = destination == "automatic" ? [] : ["-destination", destination]
-        let arguments = workspaceArguments + selection + ["-scheme", scheme, "-configuration", configuration,
-                                              "-derivedDataPath", derived.path] + overrides
+        let arguments = workspaceArguments + selection + ["-scheme", scheme, "-configuration", policy.configuration,
+                                                         "-derivedDataPath", derived.path]
         return arguments
     }
 
@@ -49,7 +47,7 @@ struct XcodeWorkspace {
         defer { try? FileManager.default.removeItem(at: file) }
 
         let derived = stage.output.appendingPathComponent("DiscoveryBuild")
-        let args = arguments(for: name, destination: policy.destination, configuration: policy.configuration, derived: derived)
+        let args = arguments(for: name, destination: policy.destination, derived: derived) + BuildSigning.disabled.overrides
         let output = try Command.run("xcodebuild", args + ["-showBuildSettings", "-json"], in: stage.source, capture: true)
         let settings = try TargetSettings.read(output, targets: targets, source: stage.source)
         return settings

@@ -19,7 +19,7 @@ enum ReleasePipeline {
         let rewrite = try rewriteStagedSources(build, catalog: catalog, index: index, namingSeed: namingSeed)
 
         try build.removeExcludedTestSources()
-        try build.verifyBuild()
+        try build.verifyBuild(signing: project.verificationSigning)
         try verifyProducts(build, rewrite: rewrite, semanticAudit: audit)
         let final = try output.publish(stage.output)
         print("Verified \(build.plan.products.count) products. Release: \(final.path)")

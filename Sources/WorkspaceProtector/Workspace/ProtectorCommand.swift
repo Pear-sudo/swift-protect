@@ -27,7 +27,7 @@ enum ProtectorCommand: String, CaseIterable {
         switch self {
         case .protect:
             keys = Self.projectOptions + Self.auditOptions + ["--output", "--release-dir"]
-            flags = ["--force", "--require-review"]
+            flags = ["--force", "--require-review", "--no-sign"]
         case .inspect:
             keys = Self.projectOptions
             flags = []
@@ -73,6 +73,7 @@ enum ProtectorCommand: String, CaseIterable {
               -o, --output <parent>    Create Release-YYYYMMDD-HHMMSS here (current directory)
               --release-dir <dir>      Choose an exact directory instead of a parent
               -f, --force              Replace a protector release only after successful verification
+              --no-sign                Disable signing for the protected build (default: project settings)
             \(project)
             \(review)
             Keep mapping.json and the reports private. Archive only the workspace under source/.
