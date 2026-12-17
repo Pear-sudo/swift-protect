@@ -21,9 +21,12 @@ struct WorkspaceDiscovery: Encodable {
         try sources.stageSupportingFiles(supportingFiles, in: workspace.stage, derivedData: workspace.cache.discoveryBuild)
         let policy = workspace.policy
         let graph = TargetGraph(layout: layout, settings: settings, policy: policy, options: options)
-        let inventory = try graph.resolve(in: workspace.stage, schemes: schemes)
-        let targets = try selectTargets(inventory, options: options)
+        var targets = try graph.resolve(in: workspace.stage, schemes: schemes)
         let plan = try makePlan(for: targets, policy: policy, options: options)
+        let required = Set(plan.modules)
+        for index in targets.indices where targets[index].role == .protected && !required.contains(targets[index].module) {
+            targets[index].role = .excludedUnrelated
+        }
         let projects = try layout.sources.projects.map(layout.sources.relativePath)
         let manifests = Set(layout.packages.flatMap(\.manifestFiles))
         let unbuilt = try excludedFiles(targets, stage: workspace.stage, policy: policy, manifests: manifests)
@@ -41,81 +44,70 @@ struct WorkspaceDiscovery: Encodable {
         guard unknown.isEmpty else { throw Failure("Xcode did not list the configured schemes: \(unknown.sorted()).") }
     }
 
-    /// Follow dependencies from the products being released. An executable that
-    /// also consumes a library used by an app is not a dependency of the app.
-    private static func selectTargets(_ inventory: [DiscoveredTarget], options: DiscoveryOptions) throws -> [DiscoveredTarget] {
-        let candidates = inventory.filter { $0.role == .protected }
-        let roots: [DiscoveredTarget]
-        if let scheme = options.selectedScheme {
-            roots = candidates.filter { ($0.scheme == scheme || options.schemeOverrides?[$0.module] == scheme) }
-            guard !roots.isEmpty else { throw Failure("No build target found for \(scheme). Check the shared scheme or schemeOverrides.") }
-        } else {
-            roots = candidates.filter { $0.kind == "com.apple.product-type.application" }
-            if roots.isEmpty { return inventory }
-        }
-
-        let dependencies = Dictionary(grouping: candidates, by: \.module)
-        var required = Set<String>()
-        var pending = roots.map(\.module)
-        while let module = pending.popLast() {
-            if required.insert(module).inserted {
-                for target in dependencies[module] ?? [] { pending += target.dependencies }
-            }
-        }
-        var targets = inventory
-        for index in targets.indices where targets[index].role == .protected && !required.contains(targets[index].module) {
-            targets[index].role = .excludedUnrelated
-        }
-        return targets
-    }
-
     static func makePlan(for targets: [DiscoveredTarget], policy: ReleasePolicy, options: DiscoveryOptions) throws -> BuildPlan {
-        try validateTargets(targets)
-        let owned = targets.filter { $0.role == .protected }
+        let owned = try requiredTargets(in: targets, options: options)
         let dependencies = Set(owned.flatMap(\.dependencies))
-        let modules = Set(owned.map(\.module))
-        let missing = dependencies.subtracting(modules)
-        guard missing.isEmpty else { throw Failure("Protected targets depend on unprotected modules: \(missing.sorted()).") }
-
         let roots = owned.filter { !dependencies.contains($0.module) }
-        let skipped = targets.filter { $0.role == .excludedUnrelated }
-        let unused = Set(options.schemeOverrides?.keys.map { $0 } ?? []).subtracting((roots + skipped).map(\.module))
-        guard unused.isEmpty else { throw Failure("Scheme overrides must name build root modules: \(unused.sorted()).") }
-        try validateDependencyOrder(owned)
+        try validateOverrides(options.schemeOverrides ?? [:], targets: targets, dependencies: dependencies)
+
         let actions = try selections(for: roots, policy: policy, options: options)
         let products = owned.flatMap(\.products).sorted()
         if let duplicate = Dictionary(grouping: products, by: { $0 }).first(where: { $0.value.count > 1 }) {
             throw Failure("Multiple targets produce \(duplicate.key).")
         }
-        let plan = BuildPlan(builds: actions.builds, archives: actions.archives, modules: modules.sorted(), products: products)
+        let plan = BuildPlan(builds: actions.builds, archives: actions.archives, modules: owned.map(\.module).sorted(), products: products)
         try plan.validate(for: policy)
         return plan
     }
 
-    private static func validateTargets(_ targets: [DiscoveredTarget]) throws {
+    /// Follow edges toward dependencies only. Another client of a library
+    /// used by an app does not participate in that app's release.
+    private static func requiredTargets(in targets: [DiscoveredTarget], options: DiscoveryOptions) throws -> [DiscoveredTarget] {
         let groups = Dictionary(grouping: targets, by: \.module)
-        for target in targets {
-            guard groups[target.module]?.count == 1 else {
-                throw Failure("Multiple workspace targets define module \(target.module). Use unique module names.")
+        if let duplicate = groups.first(where: { $0.value.count > 1 }) {
+            throw Failure("Multiple workspace targets define module \(duplicate.key). Use unique module names.")
+        }
+
+        let candidates = targets.filter { $0.role == .protected }
+        let products = try selectedProducts(in: candidates, options: options)
+        var visiting = Set<String>()
+        var required = Set<String>()
+
+        func visit(_ module: String) throws {
+            if required.contains(module) { return }
+            guard visiting.insert(module).inserted else { throw Failure("Cyclic target dependency at \(module).") }
+            guard let target = groups[module]?.first, target.role == .protected else {
+                throw Failure("Protected targets depend on unprotected module \(module).")
             }
-            guard target.role != .protected || !target.sources.isEmpty else {
+            guard !target.sources.isEmpty else {
                 throw Failure("No Swift sources found for \(target.container) / \(target.name). Cannot determine protection.")
             }
+            for dependency in target.dependencies { try visit(dependency) }
+            visiting.remove(module)
+            required.insert(module)
         }
+
+        for product in products { try visit(product.module) }
+        let selected = candidates.filter { required.contains($0.module) }
+        return selected
     }
 
-    private static func validateDependencyOrder(_ owned: [DiscoveredTarget]) throws {
-        let dependencies = Dictionary(uniqueKeysWithValues: owned.map { ($0.module, $0.dependencies) })
-        var visiting = Set<String>()
-        var resolved = Set<String>()
-        func visit(_ module: String) throws {
-            if resolved.contains(module) { return }
-            guard visiting.insert(module).inserted else { throw Failure("Cyclic target dependency at \(module).") }
-            for dependency in dependencies[module] ?? [] { try visit(dependency) }
-            visiting.remove(module)
-            resolved.insert(module)
+    private static func selectedProducts(in candidates: [DiscoveredTarget], options: DiscoveryOptions) throws -> [DiscoveredTarget] {
+        if let scheme = options.selectedScheme {
+            let matches = candidates.filter { $0.scheme == scheme || options.schemeOverrides?[$0.module] == scheme }
+            guard !matches.isEmpty else { throw Failure("No build target found for \(scheme). Check the shared scheme or schemeOverrides.") }
+            return matches
         }
-        for target in owned { try visit(target.module) }
+
+        let apps = candidates.filter { $0.kind == "com.apple.product-type.application" || $0.archivableApplication != nil }
+        return apps.isEmpty ? candidates : apps
+    }
+
+    private static func validateOverrides(_ overrides: [String: String], targets: [DiscoveredTarget],
+                                          dependencies: Set<String>) throws {
+        let candidates = targets.filter { $0.role == .protected && !dependencies.contains($0.module) }
+        let unused = Set(overrides.keys).subtracting(candidates.map(\.module))
+        guard unused.isEmpty else { throw Failure("Scheme overrides must name build root modules: \(unused.sorted()).") }
     }
 
     private static func selections(for roots: [DiscoveredTarget], policy: ReleasePolicy,
