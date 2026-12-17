@@ -50,16 +50,23 @@ Adding `-f` to `--release-dir` replaces a marked protector directory after succe
 
 Both `audit` and `decode-log` accept `--mapping path/to/mapping.json` in place of `--release`. The decoder reads a UTF-8 file or standard input. To convert a legacy encrypted mapping once, run `swift-protect import-mapping old.aesgcm --key-file old-base64-key -o mapping.json`.
 
+## Reuse build work
+
+Repeat the same `protect` command with the same output parent. The first run populates `.swift-protect-cache/<workspace-id>/` beside your releases. Subsequent runs share its package checkouts and Xcode build data. Each workspace path has its own cache, separate from the one Xcode uses for development. Only one release can use a given cache at a time.
+
+Swift identifiers and protected filenames are randomized again on every run. Xcode can reuse unchanged work in the original build. Expect the protected sources to recompile. See [cache reuse](arch.md#cache-reuse) for when the protector starts a fresh index.
+
+The cache contains original source and build products. Keep it private. To reclaim space, delete the cache directory when no release is running. The next run rebuilds it. Deleting a release leaves the cache intact. Keep each distributed release for its unique mapping and symbols.
+
 ## Understand the output
 
-A successful run writes `verified.json` after the build and verification checks pass. A failed run can leave a partial directory for diagnosis. The release directory contains sensitive data, including a build of the original code. Distribute only the signed app produced from the protected sources.
+A successful run writes `verified.json` after the build and verification checks pass. A failed run can leave a partial directory for diagnosis. The release contains sensitive data, including the original names and logging templates in the mapping. Distribute only the signed app produced from the protected sources.
 
 | Path | Purpose |
 | --- | --- |
 | `source/` | The rewritten checkout to open in Xcode. |
-| `IndexBuild/` | Original build for compiler analysis and comparison. Xcode signing is disabled. |
 | `<App>.xcarchive/` | Protected app in `Products/Applications/` and private debug symbols in `dSYMs/`. |
-| `VerifiedBuild/` | Xcode build data, including regular products for tools and simulator builds. |
+| `VerifiedBuild/Build/Products/` | Standalone products for tools and simulator builds. Omitted for archive-only releases. |
 | `mapping.json` | Original names, source locations and log templates for this release. Stored locally as plaintext with owner-only permissions. |
 | `verified.json` | Verified schemes and products, relative paths to archives and apps, and counts of renamed declarations and edited tokens. |
 | `semantic-audit.json` | Readable information found in the products, its location and which findings need review. |
@@ -125,7 +132,7 @@ Projects with custom macros can opt into the [macro conventions](arch.md#protect
 
 ## Optional settings
 
-Use `--configuration AppStore` for a custom build configuration. Override the inferred platform with `--platform` or `--destination`. Use `--source-root` when dependencies extend beyond the inferred common directory. For offline builds `--package-cache` selects an already resolved Xcode `SourcePackages` directory.
+Use `--configuration AppStore` for a custom build configuration. Override the inferred platform with `--platform` or `--destination`. Use `--source-root` when dependencies extend beyond the inferred common directory. Use `--package-cache` only to override automatic caching with an already resolved Xcode `SourcePackages` directory. This asks Xcode to honor the lockfile and skip routine package updates. Missing dependencies can still require network access. Avoid sharing a writable override with another build.
 
 For persistent exceptions, place `.swift-protect.json` beside the project or workspace, or supply `--config path.json`. This example adds a build script input, selects a scheme, preserves a name across modules and blocks a staging hostname.
 
