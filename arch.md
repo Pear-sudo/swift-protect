@@ -84,7 +84,11 @@ Explicit forbidden text is checked in file bytes as UTF-8 and both UTF-16 byte o
 
 ## Verification and release evidence
 
-`ReleasePipeline` rebuilds production schemes with Xcode distribution postprocessing and private dSYMs. `LinkedProduct` finds the executable and its UUID-matched dSYM. The dSYM supplies linked names that Xcode stripped from the distributed binary. `LinkedIdentityInspection` compares their Swift symbol manglings with the original build and compares exported App Intents metadata when either bundle contains it. A changed action, identifier, parameter or value fails verification. Ordering of protocol conformances is insignificant. Each protocol's metadata stays associated with its identifier.
+`WorkspaceBuild` uses an unsigned build for the original index. For the protected sources it runs the Archive action once per installable app scheme. Each archive must identify the expected app in its metadata. Simulator destinations, targets with Skip Install enabled and standalone tools use the Build action. Both actions honor project signing settings unless `--no-sign` is set.
+
+`BuildProducts` resolves the logical paths in the build plan. Checks of the protected app and its embedded code read directly from `Products/Applications` in the archive. Xcode keeps standalone copies of dependencies and the linker input lists in the archive's build intermediates. The semantic audit scans the app payload. The archive and app paths in `verified.json` are relative to the release directory.
+
+`LinkedProduct` finds the executable and its UUID-matched dSYM. The dSYM supplies linked names that Xcode stripped from the distributed binary. `LinkedIdentityInspection` compares their Swift symbol manglings with the original build and compares exported App Intents metadata when either bundle contains it. A changed action, identifier, parameter or value fails verification. Ordering of protocol conformances is insignificant. Each protocol's metadata stays associated with its identifier.
 
 `DiagnosticInspection` scans each rebuilt executable independently of the symbol inspection. It records only IDs for string matches. It looks for original NUL-terminated Swift filenames, whole short static messages and the longest literal part of messages with at least 16 bytes in that part. Original file or template matches block the receipt. Exact category word matches are review items because the same word may have a separate meaning.
 

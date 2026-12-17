@@ -16,6 +16,7 @@ struct DiscoveredTarget: Encodable {
     let externalProducts: [String]
     let products: [String]
     let scheme: String?
+    var archivableApplication: String?
 }
 
 struct TargetGraph {
@@ -58,7 +59,8 @@ struct TargetGraph {
         let discovered = DiscoveredTarget(container: target.project, name: target.name, kind: target.type, module: product.module,
                                           platform: product.platform, role: role, sources: files.filter(target.includes),
                                           dependencies: Set(dependencies).sorted(),
-                                          externalProducts: external.sorted(), products: products, scheme: scheme)
+                                          externalProducts: external.sorted(), products: products, scheme: scheme,
+                                          archivableApplication: product.archivableApplication)
         return discovered
     }
 

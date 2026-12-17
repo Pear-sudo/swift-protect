@@ -2,7 +2,7 @@
 
 `swift-protect` is a Swift source obfuscator for Xcode projects and workspaces. It uses the Swift compiler index to rename declarations and their references across targets, rewrites selected string literals and log messages, then rebuilds the protected copy and inspects the resulting binaries.
 
-Your original checkout stays in place. Each run produces a separate workspace or project that you can open, sign and archive in Xcode.
+Your original checkout stays in place. Each run produces a separate workspace or project. For installable app targets, `protect` creates an Xcode archive and verifies the app inside it.
 
 ## Try the included workspace
 
@@ -31,14 +31,16 @@ Pass the `.xcodeproj` instead if your app builds directly from a project. Xcode 
 The protected build uses each target's Xcode signing settings. If a target requires signing, make sure the necessary certificates and provisioning profiles are available on the build machine. To verify the transformation without signing, add `--no-sign` to `protect`.
 
 1. **Before the build**, check which names your app depends on at runtime. Public names can change when consumers are rebuilt together. Preserve names used by external callers, database migrations, serialized data, reflection and string lookups. See [source contracts](#source-contracts).
-2. **After verification**, you can install the protected app directly on a device covered by its development profile. For example, the default iOS Release build puts the app in `VerifiedBuild/Build/Products/Release-iphoneos/`. Exercise the app, including upgrades from existing installations.
-3. **Before distribution**, archive the project or workspace under `source/` in Xcode. Audit the actual archive or exported app with the matching release directory. Keep the mapping, reports and archive dSYMs private for debugging and log decoding.
+2. **After verification**, use the printed app path to install the development-signed app on a device covered by its profile. Exercise the app, including upgrades from existing installations.
+3. **For distribution**, open the printed `.xcarchive` in Xcode Organizer or pass it to `xcodebuild -exportArchive`. You can use the same archive for TestFlight and App Store Connect without recompiling. Keep the archive, mapping and reports private for debugging and log decoding.
 
 `-o` selects a parent directory. The default is the current directory. Each run creates `Release-YYYYMMDD-HHMMSS` and adds a numeric suffix on collision. To choose a fixed path for a candidate build, use `--release-dir`.
 
 ```sh
 swift-protect protect MyApp.xcworkspace --release-dir ../Protected/Candidate
-swift-protect audit MyApp.xcarchive --release ../Protected/Candidate -o archive-audit.json
+xcrun devicectl device install app --device YOUR_DEVICE_UDID \
+  ../Protected/Candidate/MyApp.xcarchive/Products/Applications/MyApp.app
+swift-protect audit ../Protected/Candidate/MyApp.xcarchive --release ../Protected/Candidate -o archive-audit.json
 swift-protect decode-log --release ../Protected/Candidate device.log
 ```
 
@@ -54,9 +56,10 @@ A successful run writes `verified.json` after the build and verification checks 
 | --- | --- |
 | `source/` | The rewritten checkout to open in Xcode. |
 | `IndexBuild/` | Original build for compiler analysis and comparison. Xcode signing is disabled. |
-| `VerifiedBuild/` | Protected build with project signing settings unless you passed `--no-sign`. |
+| `<App>.xcarchive/` | Protected app in `Products/Applications/` and private debug symbols in `dSYMs/`. |
+| `VerifiedBuild/` | Xcode build data, including regular products for tools and simulator builds. |
 | `mapping.json` | Original names, source locations and log templates for this release. Stored locally as plaintext with owner-only permissions. |
-| `verified.json` | Verified schemes and products, plus counts of renamed declarations and edited tokens. |
+| `verified.json` | Verified schemes and products, relative paths to archives and apps, and counts of renamed declarations and edited tokens. |
 | `semantic-audit.json` | Readable information found in the products, its location and which findings need review. |
 | `discovery.json` | The modules, source membership, products and dependencies discovered for this build. |
 | `coverage.json`, `exclusions.json`, `retained-names.json` | Rename coverage and the reasons individual names stayed unchanged. |

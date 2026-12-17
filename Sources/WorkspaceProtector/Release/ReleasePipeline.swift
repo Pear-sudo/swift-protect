@@ -23,6 +23,10 @@ enum ReleasePipeline {
         try verifyProducts(products, build: build, rewrite: rewrite, semanticAudit: audit)
         let final = try output.publish(stage.output)
         print("Verified \(build.plan.products.count) products. Release: \(final.path)")
+        for archive in build.plan.archives {
+            print("Archive: \(final.appendingPathComponent(archive.filename).path)")
+            print("App: \(final.appendingPathComponent(archive.applicationPath).path)")
+        }
         print("Open \(final.appendingPathComponent("source").appendingPathComponent(policy.workspace).path)")
     }
 
@@ -157,7 +161,8 @@ enum ReleasePipeline {
         let receipt = Receipt(renamedSymbols: plan.entries.count, renamedArgumentLabels: plan.argumentLabels.count,
                               renamedTupleLabels: plan.tupleLabels.count, editedTokens: plan.editedSites.count,
                               renamedByModule: counts, buildSchemes: build.plan.builds.flatMap(\.schemes),
-                              products: build.plan.products)
+                              products: build.plan.products, archives: build.plan.archives.map(\.filename),
+                              applications: build.plan.archives.map(\.applicationPath))
         try writeJSON(receipt, to: output.appendingPathComponent("verified.json"))
     }
 
@@ -183,6 +188,8 @@ enum ReleasePipeline {
         let renamedByModule: [String: Int]
         let buildSchemes: [String]
         let products: [String]
+        let archives: [String]
+        let applications: [String]
     }
 
     private static func writeJSON(_ value: some Encodable, to url: URL) throws {

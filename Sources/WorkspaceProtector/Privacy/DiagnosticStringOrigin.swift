@@ -40,16 +40,19 @@ struct DiagnosticStringOrigin {
         var dependencies: Set<String> = []
         var hasLocalInput = false
         for input in inputs {
-            let object = URL(fileURLWithPath: String(input)).canonical
+            // Archive builds link package objects through symlinks into
+            // UninstalledProducts. Check the linker path and the resolved file.
+            let linkInput = URL(fileURLWithPath: String(input)).standardizedFileURL
+            let object = linkInput.canonical
             guard object.pathExtension == "o", object.isInside(build),
                   FileManager.default.fileExists(atPath: object.path) else { return [] }
-            let local = object.isInside(intermediates)
+            let package = linkInput.deletingLastPathComponent().canonical.path == packageDirectory.canonical.path
+            let local = !package && object.isInside(intermediates)
             hasLocalInput = hasLocalInput || local
             let objectBytes = try Data(contentsOf: object, options: .mappedIfSafe)
             guard objectBytes.range(of: text) != nil else { continue }
             let module = object.deletingPathExtension().lastPathComponent
-            guard !local, !ownedModules.contains(module), object.deletingLastPathComponent().path == packageDirectory.path
-            else { return [] }
+            guard package, !ownedModules.contains(module) else { return [] }
             dependencies.insert(object.lastPathComponent)
         }
         return hasLocalInput ? dependencies.sorted() : []

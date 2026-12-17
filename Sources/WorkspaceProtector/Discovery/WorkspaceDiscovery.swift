@@ -49,12 +49,12 @@ struct WorkspaceDiscovery: Encodable {
 
         let roots = owned.filter { !dependencies.contains($0.module) }
         try validateDependencyOrder(owned)
-        let builds = try selections(for: roots, policy: policy, options: options)
+        let actions = try selections(for: roots, policy: policy, options: options)
         let products = owned.flatMap(\.products).sorted()
         if let duplicate = Dictionary(grouping: products, by: { $0 }).first(where: { $0.value.count > 1 }) {
             throw Failure("Multiple targets produce \(duplicate.key).")
         }
-        let plan = BuildPlan(builds: builds, modules: modules.sorted(), products: products)
+        let plan = BuildPlan(builds: actions.builds, archives: actions.archives, modules: modules.sorted(), products: products)
         try plan.validate(for: policy)
         return plan
     }
@@ -86,8 +86,9 @@ struct WorkspaceDiscovery: Encodable {
     }
 
     private static func selections(for roots: [DiscoveredTarget], policy: ReleasePolicy,
-                                   options: DiscoveryOptions) throws -> [BuildSelection] {
+                                   options: DiscoveryOptions) throws -> (builds: [BuildSelection], archives: [ApplicationArchive]) {
         var byDestination: [String: Set<String>] = [:]
+        var archives: [ApplicationArchive] = []
         let overrides = options.schemeOverrides ?? [:]
         let unused = Set(overrides.keys).subtracting(roots.map(\.module))
         guard unused.isEmpty else { throw Failure("Scheme overrides must name build root modules: \(unused.sorted()).") }
@@ -100,10 +101,15 @@ struct WorkspaceDiscovery: Encodable {
             }
             let destination = destination(for: target, primary: policy.destination, package: options.packageDestination)
             byDestination[destination, default: []].insert(scheme)
+            if let app = target.archivableApplication {
+                let archive = ApplicationArchive(scheme: scheme, destination: destination, product: app)
+                try archive.validate(alongside: archives)
+                archives.append(archive)
+            }
         }
         let destinations = byDestination.keys.sorted { ($0 != policy.destination ? 1 : 0, $0) < ($1 != policy.destination ? 1 : 0, $1) }
         let builds = destinations.map { BuildSelection(schemes: byDestination[$0, default: []].sorted(), destination: $0) }
-        return builds
+        return (builds, archives.sorted { $0.product < $1.product })
     }
 
     /// Preserve device and architecture choices when Xcode used the requested

@@ -76,7 +76,8 @@ enum ProtectorCommand: String, CaseIterable {
               --no-sign                Disable signing for the protected build (default: project settings)
             \(project)
             \(review)
-            Keep mapping.json and the reports private. Archive only the workspace under source/.
+            Installable app schemes produce .xcarchive bundles containing the protected apps.
+            Keep archives, mapping.json and reports private.
             Test-only Swift sources are excluded. Mark dynamic name contracts before protecting.
             """
         case .inspect:

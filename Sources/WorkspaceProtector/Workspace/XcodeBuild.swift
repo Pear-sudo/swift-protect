@@ -79,7 +79,7 @@ struct WorkspaceBuild {
 
     func buildIndex() async throws -> CompilerIndex {
         let derived = indexProducts.derivedData
-        try runSchemes(in: derived, settings: indexSettings(for: store) + BuildSigning.disabled.overrides)
+        try runSchemes(in: indexProducts, settings: indexSettings(for: store) + BuildSigning.disabled.overrides)
         let records = try await CompilationRecords.read(store: store)
         try discovery.validateIndex(records.providers, in: stage, required: .protected)
         try discovery.validateProducts(in: derived.appendingPathComponent("Build/Products"))
@@ -102,8 +102,8 @@ struct WorkspaceBuild {
         // Apply Xcode's distribution stripping after producing the private dSYM.
         let settings = ["COMPILER_INDEX_STORE_ENABLE=NO", "DEBUG_INFORMATION_FORMAT=dwarf-with-dsym",
                         "DEPLOYMENT_POSTPROCESSING=YES", "STRIP_INSTALLED_PRODUCT=YES"]
-        try runSchemes(in: verifiedBuild, settings: settings + signing.overrides)
-        let products = BuildProducts(derivedData: verifiedBuild)
+        let products = BuildProducts(derivedData: verifiedBuild, archives: plan.archives)
+        try runSchemes(in: products, settings: settings + signing.overrides)
         return products
     }
 
@@ -114,18 +114,26 @@ struct WorkspaceBuild {
         return settings
     }
 
-    private func runSchemes(in derived: URL, settings: [String]) throws {
+    private func runSchemes(in products: BuildProducts, settings: [String]) throws {
+        let workspace = XcodeWorkspace(stage: stage, policy: policy)
         for selection in plan.builds {
-            try build(selection, derived: derived, settings: settings)
+            for scheme in selection.schemes {
+                let arguments = workspace.arguments(for: scheme, destination: selection.destination, derived: products.derivedData)
+                let archive = products.archives.first { $0.scheme == scheme && $0.destination == selection.destination }
+                try runXcode(arguments + settings, scheme: scheme, derived: products.derivedData, archive: archive)
+            }
         }
     }
 
-    private func build(_ selection: BuildSelection, derived: URL, settings: [String]) throws {
-        let workspace = XcodeWorkspace(stage: stage, policy: policy)
-        for scheme in selection.schemes {
-            print("build \(scheme) [\(derived.lastPathComponent)]")
-            let arguments = workspace.arguments(for: scheme, destination: selection.destination, derived: derived)
-            try Command.run("xcodebuild", ["-quiet"] + arguments + settings + ["build"], in: stage.source)
+    private func runXcode(_ arguments: [String], scheme: String, derived: URL, archive: ApplicationArchive?) throws {
+        var command = ["-quiet"] + arguments
+        if let archive {
+            let path = stage.output.appendingPathComponent(archive.filename)
+            command += ["-archivePath", path.path]
         }
+        let action = archive == nil ? "build" : "archive"
+        print("\(action) \(scheme) [\(derived.lastPathComponent)]")
+        try Command.run("xcodebuild", command + [action], in: stage.source)
+        try archive?.validateOutput(in: stage.output)
     }
 }

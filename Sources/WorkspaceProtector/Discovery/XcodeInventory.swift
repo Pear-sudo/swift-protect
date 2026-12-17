@@ -87,6 +87,17 @@ struct TargetSettings {
     var productName: String? { settings["FULL_PRODUCT_NAME"] }
     var isStaticLibrary: Bool { settings["MACH_O_TYPE"] == "staticlib" }
 
+    /// Only installable app targets produce an application archive. Use the
+    /// evaluated platform so a destination specified by device ID works too.
+    var archivableApplication: String? {
+        guard settings["PRODUCT_TYPE"] == "com.apple.product-type.application",
+              settings["SKIP_INSTALL"] != "YES",
+              settings["PLATFORM_NAME"]?.hasSuffix("simulator") == false,
+              let productName, productName.hasSuffix(".app") else { return nil }
+        let application = directory + "/" + productName
+        return application
+    }
+
     /// These files can be required by Xcode without appearing in a project
     /// group. Use the evaluated setting so configuration overrides take effect.
     func supportingFiles() throws -> [URL] {

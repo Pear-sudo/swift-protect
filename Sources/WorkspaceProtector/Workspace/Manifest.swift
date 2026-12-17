@@ -63,6 +63,7 @@ struct ReleasePolicy: Decodable {
 /// The build actions, owned modules and products discovered in Xcode.
 struct BuildPlan: Encodable {
     let builds: [BuildSelection]
+    let archives: [ApplicationArchive]
     let modules: [String]
     let products: [String]
 
