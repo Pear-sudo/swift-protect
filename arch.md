@@ -1,5 +1,11 @@
 # How swift-protect builds and verifies a release
 
+## What the package builds
+
+The `swift-protect` executable performs the transformation on macOS. It reads Xcode's compiler index through the [IndexStore wrapper](Vendor/IndexStore/README.md). The executable has no dependency on the optional `SwiftProtect` library.
+
+Apps can import `SwiftProtect` to use eight [source annotations](README.md#add-the-optional-swiftprotect-macros). Swift runs `SwiftProtectPlugin` on the build machine. The attached macros add no declarations, and the string macros return their arguments. Only the CLI rewrites the app's source. This keeps an ordinary Xcode build useful for debugging.
+
 ## Release scope
 
 One rename plan spans all owned Swift modules. Public declarations can change spelling when all consumers compile against the transformed sources. A separately distributed binary client needs its public names preserved.
@@ -33,13 +39,15 @@ The index records the target graph, build settings files, package pins and toolc
 4. `RenamePlanner` groups identities that share a physical token or an override or witness relationship. Every member must permit the same edit. An external protocol requirement fixes the group's name. A source reference without a compiler binding can also exclude an otherwise eligible declaration. Compiler-reported generated peers with handwritten callers derive their replacement from the renamed host.
 5. The planner allocates group names in stable USR order using HMAC-SHA-256 and a fresh random seed per run. It reserves existing identifiers, each new name and the derived peer names. `SourceCatalog` applies each physical edit once after checking the input bytes. Function argument labels can move with a uniquely bound owned signature. The planner keeps dispatch contracts and unresolved signatures stable. A single-name parameter can acquire a separate internal name when its caller-visible label stays fixed.
 
-An attached macro expands again during the transformed build. Generated syntax at an attribute is distinct from a handwritten reference to its generated API. Use a project-provided `@PreserveName` marker on declarations whose spellings form part of a database, serialization or runtime contract. The default keeps the type, stored field and case names. `@PreserveName(recursive: false)` keeps just the type name. `@PreserveMemberNames` keeps only the field and case names. Methods, locals and references inside that type can still be transformed.
+An attached macro expands again during the transformed build. Use `@PreserveName` when changing a name could break database migrations, decoding or runtime lookups. The default keeps the type, stored field and case names. `@PreserveName(recursive: false)` keeps just the type name. `@PreserveMemberNames` keeps only the field and case names. Methods, locals and references inside that type can still be transformed.
 
 The compiler only indexes active conditional compilation branches. When all branches contain the same simple call with reference arguments and exactly one branch resolves to an owned function, `RepeatedConditionalCalls` can apply its bindings to an unbound copy. Distinct calls, declarations and closures do not qualify.
 
 The compiler can assign multiple roles to one source token. A shorthand optional binding reads the previous value and introduces a new local. When the index identifies both declarations, the planner can assign them different names and write an explicit initializer. A concrete type marked `@InferredAssociatedType` can satisfy its associated type through a separate witness. The protector releases only that associated-type relationship and the verified build checks inference.
 
-`MacroIdentifiers` follows a marker's compiler binding to the plug-in that defines it. The plug-in can refer to a named declaration or a simple property marked `@MacroInput`, or to cases of an enum marked `@MacroInputCases`. Every marked declaration must have an indexed definition and a matching `TokenSyntax.identifier` literal in that plug-in. The shared spelling joins their base names. Their call signatures remain independent unless the compiler links them through other uses or requirements.
+When a project macro writes a name such as `TokenSyntax.identifier("Record")`, renaming the type alone would break the generated code. `@MacroInput` lets the protector update the declaration and that literal together. `@MacroInputCases` does the same for every case of an enum.
+
+For markers imported from `SwiftProtect`, `MacroIdentifiers` looks for a single project plug-in containing matching identifier literals for all names on the marked declaration. Missing or ambiguous matches stop the build. For a project that defines its own markers, the compiler identifies the plug-in that implements the marker. Fixed `named(...)` outputs with matching identifier tokens and compiler evidence are discovered automatically.
 
 ## Protected diagnostics
 
@@ -62,7 +70,9 @@ Custom logging macros need a compatible plug-in in the project. The version 1 co
 
 `ProtectedStrings` visits each indexed production source once, including shared files. Logging edits take precedence. `LiteralSelector` combines source context, SQL recognition and project rules. `SourceContracts` reads annotations in the source copy. `ArgumentContracts` binds a selected parameter to its compiler identity so unrelated overloads stay independent. It records a decision for each Swift string expression, including inactive branches in those files. The inventory excludes implicit raw values, generated code, resource files and strings that Swift parses as attribute syntax instead of expressions.
 
-The project supplies `#protectString` and `#preserveString` macros that each expand to their input expression. Selection runs before macro expansion on the staged sources. Explicit preservation wins over automatic selection. An explicit request can select a runtime String outside the automatic rules. Restricted contexts include attributes, enum raw values, parameter defaults, source-capturing macros and inlinable functions. The selector uses syntax and configured API conventions. Review new overloads, custom literal types and calls that rely on a literal for localization or database binding.
+`StringPolicy` uses the compiler index to recognize calls to `#protectString` and `#preserveString` imported from `SwiftProtect`. This works even when the library source lives outside the workspace. Projects that define their own markers can identify their shared implementation with `// swift-protect: string-markers`.
+
+Explicit preservation wins over automatic selection. An explicit request can select a runtime String outside the automatic rules. Restricted contexts include attributes, enum raw values, parameter defaults, source-capturing macros and inlinable functions. The selector uses syntax and configured API conventions. Review new overloads, custom literal types and calls that rely on a literal for localization or database binding.
 
 `LiteralTemplate` uses SwiftParser to decode static segments. A static value becomes a reference. For an interpolated string only the original literal portions and delimiters change. Each nonempty part becomes an interpolation of a generated value. The original expressions retain their order, and name edits inside them still use the original byte offsets. The catalog rejects overlapping edits and verifies authored declarations before appending the generated private storage.
 

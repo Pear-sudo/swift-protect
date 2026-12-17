@@ -11,7 +11,7 @@ Use a Mac with full Xcode selected. The package targets macOS 14 or later and de
 Run these commands from the repository root.
 
 ```sh
-swift build -c release
+swift build -c release --product swift-protect
 .build/release/swift-protect inspect Examples/Workspace/Demo.xcworkspace
 .build/release/swift-protect protect Examples/Workspace/Demo.xcworkspace -o Releases
 ```
@@ -89,20 +89,52 @@ The standalone `audit` command accepts an `.app`, `.xcarchive` or `.ipa`. Withou
 
 The index covers the selected build variants. Files used only by test targets are excluded. A file shared with a production target stays in scope. An external binary consumer, runtime-generated key or old database can depend on names that the compiler cannot identify.
 
+### Add the optional SwiftProtect macros
+
+You can protect an app without adding a dependency to it. Add `SwiftProtect` when you want to mark individual declarations or strings in your source. Use a Git dependency so Xcode keeps the protector's own source outside the workspace being rewritten.
+
+1. In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/Pear-sudo/swift-protect.git`.
+2. Choose a release that includes the **SwiftProtect** library. Add that product to each target where you use the macros. The `swift-protect` executable runs separately on your Mac.
+3. Add `import SwiftProtect` to the file. Build once in Xcode and review the prompt to enable `SwiftProtectPlugin`.
+
+Suppose an older version of your app saved preferences as JSON. With `@PreserveMemberNames`, the new version still looks for the key `theme` even if the protector renames `Preferences`.
+
+```swift
+import SwiftProtect
+
+@PreserveMemberNames
+struct Preferences: Codable {
+    let theme: String
+}
+
+let lookupKey = #protectString("preferences.current")
+let publicLabel = #preserveString("Appearance")
+```
+
+In an ordinary Xcode build, the annotations leave declarations and string values unchanged. Run `swift-protect protect` to apply them to a separate copy. The CLI and library can be installed independently. Use versions from the same release.
+
 ### Preserve a name
 
-A project can supply its own marker macros or use the `preserve` list in the optional settings file. This package ships the command-line tool. Marker macros belong to the project being protected.
+For a few names that must stay the same across all modules, you can also use the `preserve` list in the [optional settings](#optional-settings).
 
 | Marker | Names retained |
 | --- | --- |
 | `@PreserveName` on a type | The type, its stored instance fields and its enum cases. |
 | `@PreserveName(recursive: false)` on a type | Only the type name. |
 | `@PreserveMemberNames` | The stored fields and cases, leaving the type eligible for renaming. |
-| `@PreserveName` on a member | The member name and, for functions, the argument labels. Use the nonrecursive form to preserve just the base name. |
+| `@PreserveName` on a property or method | The property or method name and any argument labels. Mark methods and static properties individually. |
+| `@PreserveName(recursive: false)` on a function | Only the function name. The protector can rename argument labels. |
+
+Two annotations allow more names to change when you know something the compiler index cannot tell the protector.
+
+- Use `@FileScopedReferences` only if every use of the declaration is in the same file. Protection stops if the compiler identifies a use in another file.
+- Use `@InferredAssociatedType` on a nested type when Swift can infer the associated type after renaming. For example, `Identifiable` can infer the type from the declaration of `id`.
 
 ### Select a string argument
 
-SQL, supported diagnostic APIs, GRDB migration identifiers and selected standard arguments are protected automatically. To select a parameter in your own API, place a comment above the declaration, including any documentation, attributes and modifiers.
+SQL, supported diagnostic APIs, GRDB migration identifiers and selected standard arguments are protected automatically. Wrap one literal in `#protectString(...)` to hide its fixed text or in `#preserveString(...)` to leave it readable. Interpolated expressions still run normally. Check `strings.json` for the decision at each source location.
+
+To select a parameter in your own API, place a comment above the declaration, including any documentation, attributes and modifiers.
 
 ```swift
 // swift-protect: diagnostic message
@@ -127,8 +159,9 @@ Supported literal arguments to `print`, `debugPrint`, `NSLog`, `os_log` and `Log
 Projects with custom macros can opt into the [macro conventions](arch.md#protected-diagnostics).
 
 - For a compatible logging plug-in, mark one external macro declaration with `// swift-protect: logger` and another with `// swift-protect: message`. Wrappers sharing their implementations inherit the roles. Use `// swift-protect: level warning` on a shorthand macro.
-- Use `// swift-protect: source-text` for a macro that exposes its argument's source. Use `// swift-protect: string-markers` on one declaration of the shared implementation behind `#protectString` and `#preserveString` to select or exempt individual literal expressions.
-- `@MacroInput` and `@MacroInputCases` connect handwritten names to explicit `TokenSyntax.identifier` literals in an owned plug-in. Fixed `named(...)` outputs with matching identifier tokens and compiler evidence are discovered automatically.
+- Use `// swift-protect: source-text` for a macro that exposes its argument's source. Projects that already define their own `#protectString` and `#preserveString` can keep using `// swift-protect: string-markers` on one of the two declarations. Both must use the same implementation.
+- If your macro writes `TokenSyntax.identifier("Record")` to refer to a type named `Record`, mark that type with `@MacroInput`. The protector changes both names together. Mark every declaration the macro refers to by that name.
+- Use `@MacroInputCases` on an enum when your macro writes the names of its cases. For both annotations the protector must find exactly one plug-in in your project containing matching identifier literals for all the marked names.
 
 ## Optional settings
 

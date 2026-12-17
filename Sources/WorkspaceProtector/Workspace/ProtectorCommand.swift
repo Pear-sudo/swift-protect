@@ -81,7 +81,8 @@ enum ProtectorCommand: String, CaseIterable {
             Runs share package and build caches in .swift-protect-cache beside the releases.
             Keep archives, mapping.json and reports private.
             By default protect apps and their dependencies, or all non-test roots if there are no apps.
-            Mark dynamic name contracts before protecting.
+            Keep names used by saved data or runtime lookups with @PreserveName from
+            the optional SwiftProtect library or the preserve list in .swift-protect.json.
             """
         case .inspect:
             return "Usage: swift-protect inspect <workspace.xcworkspace|project.xcodeproj> [options]\n" + project
