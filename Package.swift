@@ -4,7 +4,9 @@ import PackageDescription
 
 let package = Package(
     name: "WorkspaceProtector",
-    platforms: [.macOS(.v14)],
+    // Apps import only the markers. Match SwiftSyntax's deployment targets
+    // so the Mac used to run the CLI does not set the app's minimum OS.
+    platforms: [.macOS(.v10_15), .iOS(.v13), .tvOS(.v13), .watchOS(.v6), .macCatalyst(.v13)],
     products: [
         .executable(name: "swift-protect", targets: ["WorkspaceProtector"]),
         .library(name: "SwiftProtect", targets: ["SwiftProtect"]),

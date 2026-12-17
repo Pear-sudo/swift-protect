@@ -6,7 +6,7 @@ Your original checkout stays in place. Each run produces a separate workspace or
 
 ## Try the included workspace
 
-Use a Mac with full Xcode selected. The package targets macOS 14 or later and declares Swift tools version 6.2. The first build may download the dependencies pinned in `Package.resolved`. Only process trusted projects, since Xcode and SwiftPM can execute their scripts, plug-ins and manifests.
+Build the CLI on macOS 14 or later with full Xcode selected and Swift 6.2 or later. The first build may download the dependencies pinned in `Package.resolved`. Only process trusted projects, since Xcode and SwiftPM can execute their scripts, plug-ins and manifests.
 
 Run these commands from the repository root.
 
