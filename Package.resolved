@@ -1,32 +1,6 @@
 {
-  "originHash" : "06ddd6cd4b977890156491bc89cfcf2db4b5c6ddf013c0debd30097cbeb8bc0e",
+  "originHash" : "b30ecdd5e5421d256b70dc427c9825a76848f78daafbdc0b381fffbfd76ba253",
   "pins" : [
-    {
-      "identity" : "indexstore-db",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swiftlang/indexstore-db.git",
-      "state" : {
-        "revision" : "64aa0b26913249c4e7c21d351a215fba02702003"
-      }
-    },
-    {
-      "identity" : "swift-argument-parser",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-argument-parser.git",
-      "state" : {
-        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
-        "version" : "1.8.2"
-      }
-    },
-    {
-      "identity" : "swift-lmdb",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swiftlang/swift-lmdb.git",
-      "state" : {
-        "branch" : "release/6.4.x",
-        "revision" : "a4bc87807721c1fd114bf35464457e2db0d0e6c0"
-      }
-    },
     {
       "identity" : "swift-syntax",
       "kind" : "remoteSourceControl",

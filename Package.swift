@@ -10,8 +10,6 @@ let package = Package(
         .library(name: "SwiftProtect", targets: ["SwiftProtect"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/swiftlang/indexstore-db.git",
-                 revision: "64aa0b26913249c4e7c21d351a215fba02702003"),
         .package(url: "https://github.com/swiftlang/swift-syntax.git", "603.0.0"..<"605.0.0"),
     ],
     targets: [
@@ -21,8 +19,24 @@ let package = Package(
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
         ]),
+        // SwiftPM rejects a tagged package if even one product depends on a Git revision.
+        // Only the CLI needs the two upstream targets in Vendor/IndexStore.
+        .target(name: "IndexStoreCAPI", path: "Vendor/IndexStore/IndexStoreCAPI"),
+        .target(
+            name: "IndexStore",
+            dependencies: ["IndexStoreCAPI"],
+            path: "Vendor/IndexStore/IndexStore",
+            swiftSettings: [
+                .enableUpcomingFeature("ExistentialAny"),
+                .enableUpcomingFeature("InternalImportsByDefault"),
+                .enableUpcomingFeature("MemberImportVisibility"),
+                .enableUpcomingFeature("InferIsolatedConformances"),
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+                .enableExperimentalFeature("Lifetimes"),
+            ]
+        ),
         .executableTarget(name: "WorkspaceProtector", dependencies: [
-            .product(name: "IndexStore", package: "indexstore-db"),
+            "IndexStore",
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftParser", package: "swift-syntax"),
         ]),

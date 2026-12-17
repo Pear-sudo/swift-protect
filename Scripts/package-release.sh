@@ -24,7 +24,7 @@ cd -- "$project"
 
 scratch=.build/release-assets
 build_options=(-c release --scratch-path "$scratch" -debug-info-format none)
-swift build "${build_options[@]}"
+swift build "${build_options[@]}" --product swift-protect
 bin_dir=$(swift build "${build_options[@]}" --show-bin-path)
 binary="$bin_dir/swift-protect"
 architecture=$(xcrun lipo -archs "$binary")
@@ -49,7 +49,8 @@ if LC_ALL=C grep -Eq '/Users/[[:alnum:]_.-]+/|/(private/)?(tmp|var/folders)/[[:a
     fail 'Local paths found in the executable. Review the build before publishing.'
 fi
 
-zip -q -j "$staging/$asset" "$binary"
+zip -q -j "$staging/$asset" "$binary" LICENSE
+zip -q "$staging/$asset" Vendor/IndexStore/{LICENSE,LLVM-LICENSE}.txt
 unzip -tq "$staging/$asset"
 mv -n "$staging/$asset" "$destination"
 [[ ! -e $staging/$asset ]] || fail "Already exists: $destination"
