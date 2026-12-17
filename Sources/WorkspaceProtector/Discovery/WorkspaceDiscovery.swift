@@ -21,7 +21,8 @@ struct WorkspaceDiscovery: Encodable {
         try sources.stageSupportingFiles(supportingFiles, in: workspace.stage)
         let policy = workspace.policy
         let graph = TargetGraph(layout: layout, settings: settings, policy: policy, options: options)
-        let targets = try graph.resolve(in: workspace.stage, schemes: schemes)
+        let inventory = try graph.resolve(in: workspace.stage, schemes: schemes)
+        let targets = try selectTargets(inventory, options: options)
         let plan = try makePlan(for: targets, policy: policy, options: options)
         let projects = try layout.sources.projects.map(layout.sources.relativePath)
         let manifests = Set(layout.packages.flatMap(\.manifestFiles))
@@ -34,9 +35,38 @@ struct WorkspaceDiscovery: Encodable {
     }
 
     private static func validateSchemes(_ schemes: Set<String>, options: DiscoveryOptions) throws {
-        let overrides = Array((options.schemeOverrides ?? [:]).values)
-        let unknown = Set(overrides).subtracting(schemes)
+        var requested = Set((options.schemeOverrides ?? [:]).values)
+        if let scheme = options.selectedScheme { requested.insert(scheme) }
+        let unknown = requested.subtracting(schemes)
         guard unknown.isEmpty else { throw Failure("Xcode did not list the configured schemes: \(unknown.sorted()).") }
+    }
+
+    /// Follow dependencies from the products being released. An executable that
+    /// also consumes a library used by an app is not a dependency of the app.
+    private static func selectTargets(_ inventory: [DiscoveredTarget], options: DiscoveryOptions) throws -> [DiscoveredTarget] {
+        let candidates = inventory.filter { $0.role == .protected }
+        let roots: [DiscoveredTarget]
+        if let scheme = options.selectedScheme {
+            roots = candidates.filter { ($0.scheme == scheme || options.schemeOverrides?[$0.module] == scheme) }
+            guard !roots.isEmpty else { throw Failure("No build target found for \(scheme). Check the shared scheme or schemeOverrides.") }
+        } else {
+            roots = candidates.filter { $0.kind == "com.apple.product-type.application" }
+            if roots.isEmpty { return inventory }
+        }
+
+        let dependencies = Dictionary(grouping: candidates, by: \.module)
+        var required = Set<String>()
+        var pending = roots.map(\.module)
+        while let module = pending.popLast() {
+            if required.insert(module).inserted {
+                for target in dependencies[module] ?? [] { pending += target.dependencies }
+            }
+        }
+        var targets = inventory
+        for index in targets.indices where targets[index].role == .protected && !required.contains(targets[index].module) {
+            targets[index].role = .excludedUnrelated
+        }
+        return targets
     }
 
     static func makePlan(for targets: [DiscoveredTarget], policy: ReleasePolicy, options: DiscoveryOptions) throws -> BuildPlan {
@@ -48,6 +78,9 @@ struct WorkspaceDiscovery: Encodable {
         guard missing.isEmpty else { throw Failure("Protected targets depend on unprotected modules: \(missing.sorted()).") }
 
         let roots = owned.filter { !dependencies.contains($0.module) }
+        let skipped = targets.filter { $0.role == .excludedUnrelated }
+        let unused = Set(options.schemeOverrides?.keys.map { $0 } ?? []).subtracting((roots + skipped).map(\.module))
+        guard unused.isEmpty else { throw Failure("Scheme overrides must name build root modules: \(unused.sorted()).") }
         try validateDependencyOrder(owned)
         let actions = try selections(for: roots, policy: policy, options: options)
         let products = owned.flatMap(\.products).sorted()
@@ -65,7 +98,7 @@ struct WorkspaceDiscovery: Encodable {
             guard groups[target.module]?.count == 1 else {
                 throw Failure("Multiple workspace targets define module \(target.module). Use unique module names.")
             }
-            guard target.role == .excludedTest || !target.sources.isEmpty else {
+            guard target.role != .protected || !target.sources.isEmpty else {
                 throw Failure("No Swift sources found for \(target.container) / \(target.name). Cannot determine protection.")
             }
         }
@@ -90,13 +123,11 @@ struct WorkspaceDiscovery: Encodable {
         var byDestination: [String: Set<String>] = [:]
         var archives: [ApplicationArchive] = []
         let overrides = options.schemeOverrides ?? [:]
-        let unused = Set(overrides.keys).subtracting(roots.map(\.module))
-        guard unused.isEmpty else { throw Failure("Scheme overrides must name build root modules: \(unused.sorted()).") }
         for target in roots {
             guard !target.products.isEmpty else {
                 throw Failure("No linked product for standalone module \(target.module). Include its consumer in the workspace.")
             }
-            guard let scheme = overrides[target.module] ?? target.scheme else {
+            guard let scheme = options.selectedScheme ?? overrides[target.module] ?? target.scheme else {
                 throw Failure("No unambiguous scheme for \(target.container) / \(target.name). Share a build scheme in Xcode.")
             }
             let destination = destination(for: target, primary: policy.destination, package: options.packageDestination)
@@ -127,13 +158,13 @@ struct WorkspaceDiscovery: Encodable {
     private static func excludedFiles(_ targets: [DiscoveredTarget], stage: StagedRelease, policy: ReleasePolicy,
                                       manifests: Set<String>) throws -> [String] {
         let files = Set(stage.swiftFiles.map(stage.relativePath))
-        let compiled = Set(targets.filter { $0.role != .excludedTest }.flatMap(\.sources))
-        let tests = Set(targets.filter { $0.role == .excludedTest }.flatMap(\.sources))
+        let compiled = Set(targets.filter { $0.role == .protected }.flatMap(\.sources))
+        let skipped = Set(targets.filter { $0.role != .protected }.flatMap(\.sources))
         let selected = try stage.nonProductFiles(in: policy.nonProductDirectories ?? [])
         if let conflict = selected.intersection(compiled).sorted().first {
             throw Failure("Non-product directory contains a target input: \(conflict)")
         }
-        let excluded = tests.subtracting(compiled).union(selected)
+        let excluded = skipped.subtracting(compiled).union(selected)
         let unclassified = files.subtracting(compiled).subtracting(excluded).subtracting(manifests)
         guard unclassified.isEmpty else {
             throw Failure("Unclassified Swift source \(unclassified.sorted()[0]). Check target membership or nonProductDirectories.")
@@ -146,9 +177,9 @@ struct WorkspaceDiscovery: Encodable {
         return sources
     }
 
-    var testOnlySources: Set<String> {
-        let tests = targets.filter { $0.role == .excludedTest }.flatMap(\.sources)
-        let excluded = Set(tests).intersection(nonProductFiles)
+    var excludedTargetSources: Set<String> {
+        let skipped = targets.filter { $0.role != .protected }.flatMap(\.sources)
+        let excluded = Set(skipped).intersection(nonProductFiles)
         return excluded
     }
 

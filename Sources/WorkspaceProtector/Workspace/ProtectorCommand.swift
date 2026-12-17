@@ -17,7 +17,7 @@ enum ProtectorCommand: String, CaseIterable {
     Use swift-protect <command> -h or --help for command options.
     """
 
-    private static let projectOptions = ["--configuration", "--source-root", "--platform", "--destination", "--config", "--package-cache"]
+    private static let projectOptions = ["--scheme", "--configuration", "--source-root", "--platform", "--destination", "--config", "--package-cache"]
     private static let auditOptions = ["--baseline", "--reviews"]
     private static let mappingOptions = ["--release", "--mapping"]
 
@@ -50,6 +50,7 @@ enum ProtectorCommand: String, CaseIterable {
 
     var help: String {
         let project = """
+          --scheme <name>          Limit protection to this scheme and its dependencies
           --configuration <name>   Build configuration (Release)
           --platform <platform>    Override the inferred distribution platform, e.g. iOS
           --destination <value>    Full Xcode destination instead of --platform
@@ -78,7 +79,8 @@ enum ProtectorCommand: String, CaseIterable {
             \(review)
             Installable app schemes produce .xcarchive bundles containing the protected apps.
             Keep archives, mapping.json and reports private.
-            Test-only Swift sources are excluded. Mark dynamic name contracts before protecting.
+            By default protect apps and their dependencies, or all non-test roots if there are no apps.
+            Mark dynamic name contracts before protecting.
             """
         case .inspect:
             return "Usage: swift-protect inspect <workspace.xcworkspace|project.xcodeproj> [options]\n" + project

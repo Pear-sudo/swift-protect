@@ -28,6 +28,8 @@ swift-protect protect MyApp.xcworkspace -o ../Protected
 
 Pass the `.xcodeproj` instead if your app builds directly from a project. Xcode supplies the target graph and build settings. The default configuration is `Release`. Each run uses fresh random names.
 
+By default the protector follows each application's dependencies, including embedded extensions and build-time macros. It skips unrelated tools and sample clients. Workspaces without apps keep all non-test root products. Use `--scheme <name>` with `inspect` or `protect` to select a specific product. Check `discovery.json` for the selected modules and excluded targets.
+
 The protected build uses each target's Xcode signing settings. If a target requires signing, make sure the necessary certificates and provisioning profiles are available on the build machine. To verify the transformation without signing, add `--no-sign` to `protect`.
 
 1. **Before the build**, check which names your app depends on at runtime. Public names can change when consumers are rebuilt together. Preserve names used by external callers, database migrations, serialized data, reflection and string lookups. See [source contracts](#source-contracts).

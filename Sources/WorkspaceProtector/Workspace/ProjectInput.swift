@@ -26,7 +26,7 @@ struct ProjectInput {
         var policy = try overrides.policy(workspace: workspace, configuration: configuration, destination: platform)
         policy.packageCache = options.file("--package-cache")?.canonical
         let discovery = DiscoveryOptions(packageDestination: hostDestination, additionalInputs: overrides.additionalInputs,
-                                         schemeOverrides: overrides.schemeOverrides)
+                                         schemeOverrides: overrides.schemeOverrides, selectedScheme: options.value("--scheme"))
         try discovery.validate()
         let selection = Self(root: root, policy: policy, discovery: discovery,
                              verificationSigning: options.has("--no-sign") ? .disabled : .project, config: config)

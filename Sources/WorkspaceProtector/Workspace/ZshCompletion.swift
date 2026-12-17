@@ -13,6 +13,7 @@ extension ProtectorCommand {
       shift words
       (( CURRENT-- ))
       project=('--configuration[build configuration]:configuration:(Release Debug)'
+               '--scheme[protect a specific scheme and its dependencies]:scheme:'
                '(--destination)--platform[platform]:platform:(iOS macOS watchOS tvOS visionOS)'
                '(--platform)--destination[Xcode destination]:destination:'
                '--source-root[common source root]:root:_files -/' '--package-cache[Xcode packages]:packages:_files -/'

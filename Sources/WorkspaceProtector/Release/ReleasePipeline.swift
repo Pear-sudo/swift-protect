@@ -18,7 +18,7 @@ enum ReleasePipeline {
         let index = try await build.buildIndex()
         let rewrite = try rewriteStagedSources(build, catalog: catalog, index: index, namingSeed: namingSeed)
 
-        try build.removeExcludedTestSources()
+        try build.removeExcludedSources()
         let products = try build.buildProtectedProducts(signing: project.verificationSigning)
         try verifyProducts(products, build: build, rewrite: rewrite, semanticAudit: audit)
         let final = try output.publish(stage.output)

@@ -88,6 +88,7 @@ struct DiscoveryOptions {
     let packageDestination: String?
     let additionalInputs: [String]?
     let schemeOverrides: [String: String]?
+    var selectedScheme: String?
 
     func validate() throws {
         try ReleasePolicy.validatePaths(additionalInputs ?? [])

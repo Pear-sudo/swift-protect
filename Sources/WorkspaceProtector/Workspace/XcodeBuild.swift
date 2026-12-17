@@ -56,7 +56,7 @@ struct WorkspaceBuild {
         let workspace = XcodeWorkspace(stage: stage, policy: project.policy)
         let report = try WorkspaceDiscovery.discover(layout, workspace: workspace, options: options)
 
-        let production = stage.excludingTests(in: report)
+        let production = stage.excludingSkippedTargets(in: report)
         let contracts = try SourceContracts.read(in: production, productionSources: report.productionSources)
         let policy = try contracts.applying(to: project.policy)
         let build = Self(policy: policy, contracts: contracts, discovery: report, stage: production)
@@ -89,11 +89,20 @@ struct WorkspaceBuild {
 
     /// Wait until filename membership has been checked against the original
     /// project references. Only the staging copy is ever modified.
-    func removeExcludedTestSources() throws {
-        for path in discovery.testOnlySources {
+    func removeExcludedSources() throws {
+        let packageSources = Set(discovery.targets.filter {
+            $0.role == .excludedUnrelated && $0.container.hasSuffix("Package.swift")
+        }.flatMap(\.sources))
+        for path in discovery.excludedTargetSources {
             let file = stage.source.appendingPathComponent(path)
             guard file.isInside(stage.source) else { throw Failure("Invalid staged test path \(path).") }
-            try FileManager.default.removeItem(at: file)
+            // SwiftPM requires the targets of declared products to contain
+            // sources even if no selected scheme builds those products.
+            if packageSources.contains(path) {
+                try Data().write(to: file, options: .atomic)
+            } else {
+                try FileManager.default.removeItem(at: file)
+            }
         }
     }
 

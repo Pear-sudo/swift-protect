@@ -3,14 +3,14 @@ import Foundation
 /// Edges refer to module names after Xcode and SwiftPM resolve target
 /// identities. A module must identify exactly one owned build target.
 struct DiscoveredTarget: Encodable {
-    enum Role: String, Encodable { case protected, referenceClient, excludedTest }
+    enum Role: String, Encodable { case protected, referenceClient, excludedTest, excludedUnrelated }
 
     let container: String
     let name: String
     let kind: String
     let module: String
     let platform: String?
-    let role: Role
+    var role: Role
     let sources: [String]
     let dependencies: [String]
     let externalProducts: [String]
@@ -32,7 +32,7 @@ struct TargetGraph {
         var targets: [DiscoveredTarget] = []
         for target in layout.nativeTargets {
             let candidates = shared[target.blueprint, default: []].intersection(schemes)
-            let scheme = Self.scheme(preferred: target.name, candidates: candidates, available: schemes)
+            let scheme = scheme(preferred: target.name, candidates: candidates, available: schemes)
             let resolved = try nativeTarget(target, files: files, packages: packages, scheme: scheme)
             targets.append(resolved)
         }
@@ -123,7 +123,7 @@ struct TargetGraph {
         let products = package.products.filter { $0.targets.contains(target.name) }
         let binaries = role == .protected ? try packageBinaries(of: target, products: products) : []
         let candidates = Set(products.map(\.name)).intersection(schemes)
-        let scheme = Self.scheme(preferred: target.name, candidates: candidates, available: schemes)
+        let scheme = scheme(preferred: target.name, candidates: candidates, available: schemes)
         let discovered = DiscoveredTarget(container: package.manifest, name: target.name, kind: target.type,
                                           module: target.c99name, platform: nil, role: role,
                                           sources: package.files[target.name, default: []].sorted(),
@@ -148,7 +148,8 @@ struct TargetGraph {
         }
     }
 
-    private static func scheme(preferred: String, candidates: Set<String>, available: Set<String>) -> String? {
+    private func scheme(preferred: String, candidates: Set<String>, available: Set<String>) -> String? {
+        if let requested = options.selectedScheme, candidates.contains(requested) { return requested }
         if available.contains(preferred) { return preferred }
         if candidates.count == 1 { return candidates.first }
         let matching = available.filter { $0.caseInsensitiveCompare(preferred) == .orderedSame }

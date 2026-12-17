@@ -10,8 +10,8 @@ struct StagedRelease {
         return path
     }
 
-    func excludingTests(in report: WorkspaceDiscovery) -> Self {
-        let excluded = report.testOnlySources
+    func excludingSkippedTargets(in report: WorkspaceDiscovery) -> Self {
+        let excluded = report.excludedTargetSources
         let included = swiftFiles.filter { !excluded.contains(relativePath($0)) }
         let stage = Self(output: output, source: source, swiftFiles: included)
         return stage
