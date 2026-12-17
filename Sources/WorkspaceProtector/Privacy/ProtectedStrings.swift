@@ -19,7 +19,7 @@ struct ProtectedStrings {
 
     mutating func collect(in stage: StagedRelease, catalog: SourceCatalog, evidence: SemanticEvidence, contracts: SourceContracts,
                           edits: inout [String: LiteralEdits]) throws {
-        try selector.policy.validateMarkers(in: catalog.macroIdentifiers, evidence: evidence)
+        let markers = try selector.policy.markers(in: catalog, using: evidence)
         let arguments = try ArgumentContracts.bind(contracts, to: evidence.calls)
         for file in stage.swiftFiles {
             let indexedPath = file.canonical.path
@@ -29,25 +29,31 @@ struct ProtectedStrings {
             guard !tree.hasError else { throw Failure("Cannot inspect string literals in \(path).") }
 
             var changes = edits[indexedPath, default: LiteralEdits()]
-            try collect(in: tree, path: path, indexedPath: indexedPath, arguments: arguments, changes: &changes)
+            try collect(in: tree, path: path, indexedPath: indexedPath, arguments: arguments, markers: markers, changes: &changes)
             if !changes.replacements.isEmpty { edits[indexedPath] = changes }
         }
     }
 
     private mutating func collect(in tree: SourceFileSyntax, path: String, indexedPath: String,
-                                  arguments: ArgumentContracts, changes: inout LiteralEdits) throws {
+                                  arguments: ArgumentContracts, markers: [SourceSite: StringPolicy.Marker],
+                                  changes: inout LiteralEdits) throws {
         let locations = SourceLocationConverter(fileName: path, tree: tree)
         let logOffsets = Set(changes.replacements.map(\.range.lowerBound))
         var storage = StringLiteralStorage(lifetime: selector.policy.lifetime(for: path))
         var sqlTemplates = Set<SyntaxIdentifier>()
 
+        var markedLiterals: [SyntaxIdentifier: StringPolicy.Marker] = [:]
         for token in tree.tokens(viewMode: .sourceAccurate) {
-            if token.tokenKind == .pound, let macro = token.parent?.as(MacroExpansionExprSyntax.self),
-               selector.policy.marker(macro) != nil {
-                guard macro.arguments.count == 1, macro.arguments.first?.expression.is(StringLiteralExprSyntax.self) == true else {
-                    let line = locations.location(for: token.positionAfterSkippingLeadingTrivia).line
-                    throw Failure("#\(macro.macroName.text) requires one literal at \(path):\(line).")
+            if !markers.isEmpty, token.tokenKind == .pound,
+               let macro = token.parent?.asProtocol((any FreestandingMacroExpansionSyntax).self) {
+                let position = locations.location(for: macro.macroName.positionAfterSkippingLeadingTrivia)
+                let name = SourceSite(file: indexedPath, line: position.line, column: position.column)
+                guard let marker = markers[name] else { continue }
+                guard macro.arguments.count == 1, let literal = macro.arguments.first?.expression.as(StringLiteralExprSyntax.self) else {
+                    throw Failure("#\(marker.rawValue) requires one literal at \(path):\(position.line).")
                 }
+                markedLiterals[literal.id] = marker
+                continue
             }
             guard let literal = token.parent?.as(StringLiteralExprSyntax.self), literal.openingQuote == token else { continue }
             let offset = literal.positionAfterSkippingLeadingTrivia
@@ -56,7 +62,7 @@ struct ProtectedStrings {
             let template = LiteralTemplate(literal: literal)
             let parts = try template.parts()
             let selection = try logOffsets.contains(offset.utf8Offset) ? .protectedLogging :
-                selector.select(literal, parts: parts, site: site, sqlTemplates: sqlTemplates,
+                selector.select(literal, parts: parts, site: site, marker: markedLiterals[literal.id], sqlTemplates: sqlTemplates,
                                 contract: arguments.selection(for: literal, file: indexedPath, locations: locations))
             audit.record(selection, at: site, parts: parts, lifetime: storage.lifetime)
             sources?.recordLiteral(literal, at: site, parts: parts, selection: selection)

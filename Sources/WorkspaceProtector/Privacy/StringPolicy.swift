@@ -32,23 +32,25 @@ struct StringPolicy: Decodable {
         return temporary ? .onDemand : .cached
     }
 
-    func validateMarkers(in identifiers: MacroIdentifiers, evidence: SemanticEvidence) throws {
-        guard let markerImplementation else { return }
-        for marker in Marker.allCases {
-            let declarations = identifiers.implementations[marker.rawValue, default: [:]]
-            let owned = declarations.filter { evidence.modulesByPath[$0.key.file]?.isEmpty == false }
-            guard Set(owned.values) == [markerImplementation] else {
-                throw Failure("Missing or ambiguous #\(marker.rawValue) declaration for \(markerImplementation).")
-            }
-        }
-    }
-
     enum Marker: String, CaseIterable { case protectString, preserveString }
 
-    func marker(_ macro: MacroExpansionExprSyntax) -> Marker? {
-        guard markerImplementation != nil else { return nil }
-        let marker = Marker(rawValue: macro.macroName.text)
-        return marker
+    /// Imported markers have no declaration in the project. Match their
+    /// compiler identities so another library can use the same macro names.
+    func markers(in source: SourceCatalog, using evidence: SemanticEvidence) throws -> [SourceSite: Marker] {
+        var result: [SourceSite: Marker] = [:]
+        for marker in Marker.allCases {
+            let declarations = source.macroIdentifiers.implementations[marker.rawValue, default: [:]]
+            let owned = declarations.filter { evidence.modulesByPath[$0.key.file]?.isEmpty == false }
+            if let markerImplementation, Set(owned.values) != [markerImplementation] {
+                throw Failure("Missing or ambiguous #\(marker.rawValue) declaration for \(markerImplementation).")
+            }
+            for site in source.macroUses[marker.rawValue, default: []] {
+                if try evidence.isSwiftProtectMarker(at: site) || markerImplementation != nil {
+                    result[site] = marker
+                }
+            }
+        }
+        return result
     }
 }
 
@@ -72,11 +74,10 @@ struct LiteralSelector {
     let policy: StringPolicy
     let sourceTextMacros: Set<String>
 
-    func select(_ literal: StringLiteralExprSyntax, parts: [String], site: SourceSite,
+    func select(_ literal: StringLiteralExprSyntax, parts: [String], site: SourceSite, marker: StringPolicy.Marker?,
                 sqlTemplates: Set<SyntaxIdentifier>, contract: LiteralSelection?) throws -> LiteralSelection {
         let argument = literal.parent?.as(LabeledExprSyntax.self)
         let macro = argument?.parent?.parent?.as(MacroExpansionExprSyntax.self)
-        let marker = macro.flatMap(policy.marker)
         if marker == .preserveString { return .explicitPreservation }
         if let restriction = restriction(on: literal) {
             if marker == .protectString {

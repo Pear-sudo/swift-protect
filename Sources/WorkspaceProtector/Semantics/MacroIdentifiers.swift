@@ -1,5 +1,18 @@
 import SwiftSyntax
 
+extension SemanticEvidence {
+    /// A dependency's declarations are outside the staged source tree. Use
+    /// the module in Swift's symbol identity even when a library re-exports it.
+    func isSwiftProtectMarker(at name: SourceSite) throws -> Bool {
+        guard let identities = bindings[name],
+              identities.contains(where: { $0.hasPrefix("s:12SwiftProtect") }) else { return false }
+        guard identities.count == 1 else {
+            throw Failure("Ambiguous SwiftProtect marker at \(name.file):\(name.line).")
+        }
+        return true
+    }
+}
+
 /// A plug-in can refer to a declaration supplied by its client, or produce
 /// a declaration itself. Both roles require explicit identifier tokens.
 struct MacroIdentifiers {
@@ -118,39 +131,61 @@ struct MacroIdentifiers {
         return true
     }
 
-    /// The marker's own compiler binding determines which plug-in owns the
-    /// identifier. The same word in another plug-in is an independent name.
     func bindInputs(in evidence: inout SemanticEvidence) throws {
         for (anchor, declarations) in inputDeclarations where evidence.modulesByPath[anchor.file]?.isEmpty == false {
             guard !declarations.isEmpty else {
                 throw Failure("Expected a named declaration, simple property or enum with named cases at \(anchor).")
             }
-            guard let definitions = macroDefinitions(at: anchor, using: evidence),
-                  definitions.count == 1, let marker = definitions.first, let plugin = plugins[marker] else {
-                throw Failure("Cannot resolve macro input marker at \(anchor).")
-            }
-            for site in declarations {
-                try bindInput(at: site, plugin: plugin, in: &evidence)
+            let inputs = try declarations.flatMap { try indexedInputs(at: $0, using: evidence) }
+            let plugin = try inputPlugin(at: anchor, inputs: inputs, using: evidence)
+            for input in inputs {
+                try bindInput(input, plugin: plugin, in: &evidence)
             }
         }
     }
 
-    private func bindInput(at site: SourceSite, plugin: String, in evidence: inout SemanticEvidence) throws {
+    /// A project-defined marker belongs to its own plug-in. SwiftProtect's
+    /// markers instead identify the project plug-in by the names it generates.
+    private func inputPlugin(at anchor: SourceSite, inputs: [IndexedDeclaration],
+                             using evidence: SemanticEvidence) throws -> String {
+        if let marker = invocations[anchor], try evidence.isSwiftProtectMarker(at: marker) {
+            let candidates = Set(plugins.values).filter { plugin in
+                inputs.allSatisfy { input in
+                    let name = Name(plugin: plugin, spelling: input.spelling)
+                    return !identifierTokens(for: name, using: evidence).isEmpty
+                }
+            }
+            guard candidates.count == 1, let plugin = candidates.first else {
+                let names = Set(inputs.map(\.spelling)).sorted().joined(separator: ", ")
+                throw Failure("Expected one project macro plug-in with TokenSyntax.identifier literals for \(names) at \(anchor.file):\(anchor.line). Found \(candidates.sorted()).")
+            }
+            return plugin
+        }
+
+        guard let definitions = macroDefinitions(at: anchor, using: evidence),
+              definitions.count == 1, let marker = definitions.first, let plugin = plugins[marker] else {
+            throw Failure("Cannot resolve macro input marker at \(anchor).")
+        }
+        return plugin
+    }
+
+    private func indexedInputs(at site: SourceSite, using evidence: SemanticEvidence) throws -> [IndexedDeclaration] {
         let inputs = evidence.bindings[site, default: []].compactMap { evidence.declarations[$0] }.filter { $0.definition == site }
         guard !inputs.isEmpty else { throw Failure("Missing indexed macro input at \(site).") }
+        return inputs
+    }
 
-        for declaration in inputs {
-            let usr = declaration.usr
-            let name = Name(plugin: plugin, spelling: declaration.spelling)
-            let tokens = identifierTokens(for: name, using: evidence)
-            guard !tokens.isEmpty, declaredOutputs[name] == nil else {
-                throw Failure("Missing or conflicting input identifier for \(plugin).\(name.spelling) at \(site).")
-            }
-            evidence.macroInputPlugins[usr] = plugin
-            evidence.macroInputTokens.formUnion(tokens)
-            evidence.sites[usr, default: []].formUnion(tokens)
-            for token in tokens { evidence.bindings[token, default: []].insert(usr) }
+    private func bindInput(_ declaration: IndexedDeclaration, plugin: String, in evidence: inout SemanticEvidence) throws {
+        let usr = declaration.usr
+        let name = Name(plugin: plugin, spelling: declaration.spelling)
+        let tokens = identifierTokens(for: name, using: evidence)
+        guard !tokens.isEmpty, declaredOutputs[name] == nil else {
+            throw Failure("Missing or conflicting input identifier for \(plugin).\(name.spelling) at \(declaration.definition).")
         }
+        evidence.macroInputPlugins[usr] = plugin
+        evidence.macroInputTokens.formUnion(tokens)
+        evidence.sites[usr, default: []].formUnion(tokens)
+        for token in tokens { evidence.bindings[token, default: []].insert(usr) }
     }
 
     private func identifierTokens(for name: Name, using evidence: SemanticEvidence) -> Set<SourceSite> {
