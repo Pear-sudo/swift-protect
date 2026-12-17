@@ -7,7 +7,8 @@ enum ReleasePipeline {
         let build = try WorkspaceBuild.prepare(project, output: output)
         defer { withExtendedLifetime(build.cache) {} }
         let stage = build.stage
-        print("Working directory: \(stage.output.path)")
+        print("Preparing release in \(stage.output.path)")
+        print("Build cache: \(build.cache.directory.path)")
         print("Package cache: \((build.policy.packageCache ?? build.cache.packages).path)")
         let policy = build.policy
         try build.discovery.encoded().write(to: stage.output.appendingPathComponent("discovery.json"), options: .atomic)
@@ -17,7 +18,7 @@ enum ReleasePipeline {
                                         literalNames: policy.literalNames ?? .conservative,
                                         binaryCheck: policy.binaryCheck ?? .originalSpellings)
 
-        let index = try await build.buildIndex()
+        let index = try await build.buildIndex(for: catalog)
         let copy = try stage.copyForRewriting(to: build.cache.protected)
         let rewrite = try rewriteStagedSources(build, into: copy, catalog: catalog, index: index, namingSeed: namingSeed)
 
@@ -45,7 +46,6 @@ enum ReleasePipeline {
 
     private static func rewriteStagedSources(_ build: WorkspaceBuild, into copy: StagedRelease, catalog: SourceCatalog,
                                              index: CompilerIndex, namingSeed: SymmetricKey) throws -> Rewrite {
-        try catalog.requireUnchangedSources()
         let policy = build.policy
         let stage = build.stage
         let evidence = try index.collect(files: stage.swiftFiles, ownedModules: Set(build.plan.modules),

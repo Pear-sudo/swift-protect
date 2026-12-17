@@ -50,7 +50,8 @@ struct StagedRelease {
         return copy
     }
 
-    private static let omitted = Set([".git", ".build", ".release-keys", ".swift-protect.json", ".swiftpm", "DerivedData", "xcuserdata", ".DS_Store", ".claude"])
+    private static let omitted = Set([".git", ".build", ".release-keys", ".swift-protect.json", WorkspaceCache.folderName,
+                                      ".swiftpm", "DerivedData", "xcuserdata", ".DS_Store", ".claude"])
 
     private static func copyEntry(from source: URL, to destination: URL, swiftFiles: inout [URL]) throws {
         let info = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])

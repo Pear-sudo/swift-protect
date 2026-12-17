@@ -78,6 +78,7 @@ enum ProtectorCommand: String, CaseIterable {
             \(project)
             \(review)
             Installable app schemes produce .xcarchive bundles containing the protected apps.
+            Runs share package and build caches in .swift-protect-cache beside the releases.
             Keep archives, mapping.json and reports private.
             By default protect apps and their dependencies, or all non-test roots if there are no apps.
             Mark dynamic name contracts before protecting.

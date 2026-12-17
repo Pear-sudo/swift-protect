@@ -4,6 +4,7 @@ import Foundation
 /// One writer owns a workspace's checkouts and Xcode state until its release
 /// has been published. The kernel releases the lock even after a crash.
 final class WorkspaceCache {
+    static let folderName = ".swift-protect-cache"
     private let lock: FileHandle
     let directory: URL
 
@@ -19,6 +20,7 @@ final class WorkspaceCache {
     var indexBuild: URL { directory.appendingPathComponent("IndexBuild") }
     var indexStore: URL { directory.appendingPathComponent("IndexStore") }
     var verifiedBuild: URL { directory.appendingPathComponent("VerifiedBuild") }
+    var indexInputs: URL { directory.appendingPathComponent("IndexInputs.json") }
 
     private var previousPins: URL { directory.appendingPathComponent("Package.resolved") }
 
@@ -36,13 +38,9 @@ final class WorkspaceCache {
     }
 
     static func acquire(for project: ProjectInput, beside release: URL, outside inputs: [URL]) throws -> WorkspaceCache {
-        let parent = release.deletingLastPathComponent().appendingPathComponent(".swift-protect-cache")
+        let parent = release.deletingLastPathComponent().appendingPathComponent(folderName)
         try ReleaseDestination.validate(parent, outside: inputs + [release])
-        try createPrivateDirectory(parent)
-        let ignore = parent.appendingPathComponent(".gitignore")
-        if !FileManager.default.fileExists(atPath: ignore.path) {
-            try Data("*\n".utf8).write(to: ignore, options: .withoutOverwriting)
-        }
+        try prepareRoot(parent)
 
         let bundle = project.root.appendingPathComponent(project.policy.workspace)
         let key = SHA256.hash(data: Data(bundle.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
@@ -50,15 +48,30 @@ final class WorkspaceCache {
         try createPrivateDirectory(directory)
         let lock = try acquireLock(in: directory)
         let cache = WorkspaceCache(directory: directory, lock: lock)
-        if project.policy.packageCache == nil { try createPrivateDirectory(cache.packages) }
+        if let explicit = project.policy.packageCache {
+            guard explicit.path == cache.packages.path || !explicit.isInside(directory) else {
+                throw Failure("Choose a package cache outside the protector's working directories.")
+            }
+        } else {
+            try createPrivateDirectory(cache.packages)
+        }
         try cache.prepareWorkingDirectories()
         return cache
+    }
+
+    private static func prepareRoot(_ parent: URL) throws {
+        try createPrivateDirectory(parent)
+        let ignore = parent.appendingPathComponent(".gitignore")
+        if !FileManager.default.fileExists(atPath: ignore.path) {
+            do { try Data("*\n".utf8).write(to: ignore, options: .withoutOverwriting) }
+            catch CocoaError.fileWriteFileExists { } // Another workspace created it concurrently.
+        }
     }
 
     /// Recreate the inputs at the same paths, keeping file modification dates
     /// from the checkout. Removed files and old random names must disappear.
     private func prepareWorkingDirectories() throws {
-        for path in [original, protected, discoveryBuild, indexBuild, indexStore, verifiedBuild] {
+        for path in [original, protected, discoveryBuild, indexBuild, indexStore, verifiedBuild, indexInputs, previousPins] {
             guard path.canonical.path == path.path else { throw Failure("Unexpected cache symlink at \(path.path).") }
         }
         for path in [original, protected] where FileManager.default.fileExists(atPath: path.path) {

@@ -80,13 +80,14 @@ struct WorkspaceBuild {
         return paths
     }
 
-    func buildIndex() async throws -> CompilerIndex {
-        let inputs = try IndexInputs.capture(for: self)
+    func buildIndex(for catalog: SourceCatalog) async throws -> CompilerIndex {
+        let inputs = try IndexInputs.capture(for: self, catalog: catalog)
         let changed = try inputs.prepare(cache)
         let derived = indexProducts.derivedData
         let settings = indexSettings(for: cache.indexStore) + BuildSigning.disabled.overrides
         let start = Date()
         try runSchemes(from: stage, in: indexProducts, settings: settings)
+        try catalog.requireUnchangedSources()
         let records = try await CompilationRecords.read(store: cache.indexStore, changedSources: changed, startedAt: start)
         try discovery.validateIndex(records.providers, in: stage, required: .protected, derivedData: derived)
         try discovery.validateProducts(in: derived.appendingPathComponent("Build/Products"))

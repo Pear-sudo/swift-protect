@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftParser
 import SwiftSyntax
@@ -281,6 +282,12 @@ struct SourceCatalog {
 
     func canEdit(_ site: SourceSite, spelling: String) -> Bool {
         files[site.file]?.offsets[site] != nil && spellings[spelling]?.contains(site) == true
+    }
+
+    func digest(of file: URL) throws -> Data {
+        guard let parsed = files[file.canonical.path] else { throw Failure("Missing parsed source: \(file.path)") }
+        let digest = Data(SHA256.hash(data: parsed.bytes))
+        return digest
     }
 
     func requireUnchangedSources() throws {

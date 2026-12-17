@@ -33,7 +33,7 @@ enum ReleaseDestination {
             try Self.validate(directory, outside: inputs)
             candidate = try workingDirectory(for: directory)
         }
-        guard !candidate.pathComponents.contains(".swift-protect-cache") else {
+        guard !candidate.pathComponents.contains(WorkspaceCache.folderName) else {
             throw Failure("Choose a release directory outside the workspace cache.")
         }
         try Self.validate(candidate, outside: inputs)

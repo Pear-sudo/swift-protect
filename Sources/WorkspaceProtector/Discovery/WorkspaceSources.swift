@@ -152,7 +152,7 @@ struct WorkspaceSources {
             throw Failure("Workspace input must stay inside the source root without symlinks: \(path.path)")
         }
         let relative = url.pathComponents.dropFirst(root.pathComponents.count)
-        guard Set(relative).isDisjoint(with: [".git", ".build", ".release-keys", "xcuserdata", "DerivedData"]) else {
+        guard Set(relative).isDisjoint(with: [".git", ".build", ".release-keys", WorkspaceCache.folderName, "xcuserdata", "DerivedData"]) else {
             throw Failure("Refusing private or generated workspace input: \(url.path)")
         }
         return url
