@@ -30,10 +30,13 @@ enum ReleaseDestination {
             date.dateFormat = "yyyyMMdd-HHmmss"
             candidate = parent.appendingPathComponent("Release-" + date.string(from: Date()))
         case .exact(let directory), .replace(let directory):
-            try validate(directory, outside: inputs)
+            try Self.validate(directory, outside: inputs)
             candidate = try workingDirectory(for: directory)
         }
-        try validate(candidate, outside: inputs)
+        guard !candidate.pathComponents.contains(".swift-protect-cache") else {
+            throw Failure("Choose a release directory outside the workspace cache.")
+        }
+        try Self.validate(candidate, outside: inputs)
         try FileManager.default.createDirectory(at: candidate.deletingLastPathComponent(), withIntermediateDirectories: true)
         var directory = candidate
         var suffix = 1
@@ -43,7 +46,7 @@ enum ReleaseDestination {
             }
             suffix += 1
             directory = candidate.deletingLastPathComponent().appendingPathComponent(candidate.lastPathComponent + "-\(suffix)")
-            try validate(directory, outside: inputs)
+            try Self.validate(directory, outside: inputs)
         }
         try Data("*\n".utf8).write(to: directory.appendingPathComponent(".gitignore"), options: .withoutOverwriting)
         try Data("1\n".utf8).write(to: directory.appendingPathComponent(Self.marker), options: .withoutOverwriting)
@@ -51,7 +54,7 @@ enum ReleaseDestination {
         return reserved
     }
 
-    private func validate(_ directory: URL, outside inputs: [URL]) throws {
+    static func validate(_ directory: URL, outside inputs: [URL]) throws {
         for input in inputs {
             guard input.standardized.path == input.canonical.path else {
                 throw Failure("A selected input traverses a symlink: \(input.path)")

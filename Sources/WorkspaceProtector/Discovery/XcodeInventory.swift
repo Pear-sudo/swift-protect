@@ -4,13 +4,25 @@ import Foundation
 struct XcodeWorkspace {
     let stage: StagedRelease
     let policy: ReleasePolicy
+    let cache: WorkspaceCache
 
     var bundle: URL { stage.source.appendingPathComponent(policy.workspace) }
 
+    private var resolvedPackages: URL {
+        let workspace = bundle.pathExtension == "xcodeproj" ? bundle.appendingPathComponent("project.xcworkspace") : bundle
+        return workspace.appendingPathComponent("xcshareddata/swiftpm/Package.resolved")
+    }
+
     private var workspaceArguments: [String] {
-        var arguments = [bundle.pathExtension == "xcodeproj" ? "-project" : "-workspace", bundle.path]
-        if let packages = policy.packageCache?.path ?? ProcessInfo.processInfo.environment["PROTECT_PACKAGE_CACHE"] {
-            arguments += ["-clonedSourcePackagesDirPath", packages, "-disableAutomaticPackageResolution", "-skipPackageUpdates"]
+        let packages = policy.packageCache ?? cache.packages
+        var arguments = [bundle.pathExtension == "xcodeproj" ? "-project" : "-workspace", bundle.path,
+                         "-clonedSourcePackagesDirPath", packages.path]
+        let explicitCache = policy.packageCache != nil
+        if explicitCache || FileManager.default.fileExists(atPath: resolvedPackages.path) {
+            arguments.append("-disableAutomaticPackageResolution")
+        }
+        if explicitCache || cache.hasResolved(resolvedPackages) {
+            arguments.append("-skipPackageUpdates")
         }
         return arguments
     }
@@ -30,6 +42,7 @@ struct XcodeWorkspace {
         }
         let output = try Command.run("xcodebuild", workspaceArguments + ["-list", "-json"], in: stage.source, capture: true)
         let listing = try JSONDecoder().decode(Listing.self, from: output)
+        if policy.packageCache == nil { try cache.recordResolution(resolvedPackages) }
         let names = Set(listing.workspace?.schemes ?? listing.project?.schemes ?? [])
         return names
     }

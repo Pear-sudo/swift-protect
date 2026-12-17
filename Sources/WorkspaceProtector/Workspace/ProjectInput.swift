@@ -24,7 +24,8 @@ struct ProjectInput {
         let configuration = options.value("--configuration") ?? "Release"
         let platform = try resolvePlatform(project, configuration: configuration, options: options)
         var policy = try overrides.policy(workspace: workspace, configuration: configuration, destination: platform)
-        policy.packageCache = options.file("--package-cache")?.canonical
+        let environmentCache = ProcessInfo.processInfo.environment["PROTECT_PACKAGE_CACHE"]
+        policy.packageCache = options.file("--package-cache")?.canonical ?? environmentCache.map { URL(fileURLWithPath: $0).canonical }
         let discovery = DiscoveryOptions(packageDestination: hostDestination, additionalInputs: overrides.additionalInputs,
                                          schemeOverrides: overrides.schemeOverrides, selectedScheme: options.value("--scheme"))
         try discovery.validate()

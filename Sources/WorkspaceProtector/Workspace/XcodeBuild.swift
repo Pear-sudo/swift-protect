@@ -39,6 +39,7 @@ enum BuildSigning {
 }
 
 struct WorkspaceBuild {
+    let cache: WorkspaceCache
     let policy: ReleasePolicy
     let contracts: SourceContracts
     let discovery: WorkspaceDiscovery
@@ -52,14 +53,18 @@ struct WorkspaceBuild {
         let options = project.discovery
         let layout = try WorkspaceLayout.read(root: project.root, workspace: project.policy.workspace,
                                               additionalInputs: options.additionalInputs ?? [])
-        let stage = try StagedRelease.create(from: project.root, inputs: layout.sources.inputs.sorted(), at: output)
-        let workspace = XcodeWorkspace(stage: stage, policy: project.policy)
+        let inputs = layout.sources.inputs.sorted()
+        let selected = inputs.map { project.root.appendingPathComponent($0) }
+        let directory = try output.reserve(outside: selected)
+        let cache = try WorkspaceCache.acquire(for: project, beside: directory, outside: selected)
+        let stage = try StagedRelease.create(from: project.root, inputs: inputs, output: directory)
+        let workspace = XcodeWorkspace(stage: stage, policy: project.policy, cache: cache)
         let report = try WorkspaceDiscovery.discover(layout, workspace: workspace, options: options)
 
         let production = stage.excludingSkippedTargets(in: report)
         let contracts = try SourceContracts.read(in: production, productionSources: report.productionSources)
         let policy = try contracts.applying(to: project.policy)
-        let build = Self(policy: policy, contracts: contracts, discovery: report, stage: production)
+        let build = Self(cache: cache, policy: policy, contracts: contracts, discovery: report, stage: production)
         return build
     }
 
@@ -124,7 +129,7 @@ struct WorkspaceBuild {
     }
 
     private func runSchemes(in products: BuildProducts, settings: [String]) throws {
-        let workspace = XcodeWorkspace(stage: stage, policy: policy)
+        let workspace = XcodeWorkspace(stage: stage, policy: policy, cache: cache)
         for selection in plan.builds {
             for scheme in selection.schemes {
                 let arguments = workspace.arguments(for: scheme, destination: selection.destination, derived: products.derivedData)

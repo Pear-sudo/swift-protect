@@ -29,10 +29,8 @@ struct StagedRelease {
         return result
     }
 
-    static func create(from root: URL, inputs: [String], at destination: ReleaseDestination) throws -> Self {
+    static func create(from root: URL, inputs: [String], output: URL) throws -> Self {
         let fm = FileManager.default
-        let selected = inputs.map { root.appendingPathComponent($0) }
-        let output = try destination.reserve(outside: selected)
         let source = output.appendingPathComponent("source")
         var files: [URL] = []
         for relativePath in inputs {

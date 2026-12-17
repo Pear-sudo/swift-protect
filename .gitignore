@@ -25,6 +25,7 @@ xcuserdata/
 
 # Generated workspaces, mappings and private reports
 /Releases/
+.swift-protect-cache/
 Release-[0-9]*/
 .replacement-*/
 .swift-protect-release

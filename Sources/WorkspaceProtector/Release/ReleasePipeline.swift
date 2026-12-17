@@ -5,8 +5,10 @@ enum ReleasePipeline {
     static func run(_ project: ProjectInput, output: ReleaseDestination, audit: SemanticAudit) async throws {
         let namingSeed = SymmetricKey(size: .bits256)
         let build = try WorkspaceBuild.prepare(project, output: output)
+        defer { withExtendedLifetime(build.cache) {} }
         let stage = build.stage
         print("Working directory: \(stage.output.path)")
+        print("Package cache: \((build.policy.packageCache ?? build.cache.packages).path)")
         let policy = build.policy
         try build.discovery.encoded().write(to: stage.output.appendingPathComponent("discovery.json"), options: .atomic)
         let catalog = try SourceCatalog(files: stage.swiftFiles, resourceNames: ResourceNames.read(in: stage.source),

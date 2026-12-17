@@ -1,0 +1,71 @@
+import CryptoKit
+import Foundation
+
+/// One writer owns a workspace's checkouts and Xcode state until its release
+/// has been published. The kernel releases the lock even after a crash.
+final class WorkspaceCache {
+    private let lock: FileHandle
+    let directory: URL
+
+    private init(directory: URL, lock: FileHandle) {
+        self.directory = directory
+        self.lock = lock
+    }
+
+    var packages: URL { directory.appendingPathComponent("SourcePackages") }
+
+    private var previousPins: URL { directory.appendingPathComponent("Package.resolved") }
+
+    /// Let Xcode obtain missing revisions when the lockfile changes. Only
+    /// suppress routine upstream checks after Xcode has resolved these pins.
+    func hasResolved(_ pins: URL) -> Bool {
+        let state = packages.appendingPathComponent("workspace-state.json")
+        let files = FileManager.default
+        return files.fileExists(atPath: state.path) && files.contentsEqual(atPath: pins.path, andPath: previousPins.path)
+    }
+
+    func recordResolution(_ pins: URL) throws {
+        guard FileManager.default.fileExists(atPath: pins.path) else { return }
+        try Data(contentsOf: pins).write(to: previousPins, options: .atomic)
+    }
+
+    static func acquire(for project: ProjectInput, beside release: URL, outside inputs: [URL]) throws -> WorkspaceCache {
+        let parent = release.deletingLastPathComponent().appendingPathComponent(".swift-protect-cache")
+        try ReleaseDestination.validate(parent, outside: inputs + [release])
+        try createPrivateDirectory(parent)
+        let ignore = parent.appendingPathComponent(".gitignore")
+        if !FileManager.default.fileExists(atPath: ignore.path) {
+            try Data("*\n".utf8).write(to: ignore, options: .withoutOverwriting)
+        }
+
+        let bundle = project.root.appendingPathComponent(project.policy.workspace)
+        let key = SHA256.hash(data: Data(bundle.path.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+        let directory = parent.appendingPathComponent(key)
+        try createPrivateDirectory(directory)
+        let lock = try acquireLock(in: directory)
+        let cache = WorkspaceCache(directory: directory, lock: lock)
+        if project.policy.packageCache == nil { try createPrivateDirectory(cache.packages) }
+        return cache
+    }
+
+    private static func createPrivateDirectory(_ directory: URL) throws {
+        if mkdir(directory.path, 0o700) == 0 { return }
+        var info = stat()
+        guard errno == EEXIST, lstat(directory.path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFDIR, info.st_uid == geteuid(), info.st_mode & 0o077 == 0 else {
+            throw Failure("Expected a private, owner-only cache directory at \(directory.path).")
+        }
+    }
+
+    private static func acquireLock(in directory: URL) throws -> FileHandle {
+        let path = directory.appendingPathComponent("lock").path
+        let flags = O_RDWR | O_CREAT | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW
+        let descriptor = open(path, flags, 0o600)
+        guard descriptor >= 0 else {
+            if errno == EWOULDBLOCK { throw Failure("Another release is using \(directory.path).") }
+            throw Failure("Cannot lock \(path): \(String(cString: strerror(errno)))")
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        return handle
+    }
+}
