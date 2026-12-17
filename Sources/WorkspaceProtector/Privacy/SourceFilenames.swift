@@ -8,13 +8,12 @@ struct SourceFilenames {
     private let inventory: WorkspaceDiscovery
     private let stage: StagedRelease
 
-    static func plan(for build: WorkspaceBuild, ids: DiagnosticIDs) throws -> Self {
-        let inventory = build.discovery
+    static func plan(for inventory: WorkspaceDiscovery, in stage: StagedRelease, ids: DiagnosticIDs) throws -> Self {
         var originals: [String: String] = [:]
         var aliases: [String: String] = [:]
         for path in inventory.productionSources {
             let name = ids.identifier(.file, for: path) + ".swift"
-            let file = build.stage.source.appendingPathComponent(path)
+            let file = stage.source.appendingPathComponent(path)
             let destination = file.deletingLastPathComponent().appendingPathComponent(name)
             guard originals[name] == nil, !FileManager.default.fileExists(atPath: destination.path) else {
                 throw Failure("Conflicting protected filename for \(path).")
@@ -22,7 +21,7 @@ struct SourceFilenames {
             aliases[file.path] = name
             originals[name] = path
         }
-        let plan = Self(originalsByAlias: originals, aliasesByPath: aliases, inventory: inventory, stage: build.stage)
+        let plan = Self(originalsByAlias: originals, aliasesByPath: aliases, inventory: inventory, stage: stage)
         return plan
     }
 

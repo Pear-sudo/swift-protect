@@ -18,7 +18,7 @@ struct WorkspaceDiscovery: Encodable {
         let settings = try workspace.settings(for: layout.nativeTargets)
         var sources = layout.sources
         let supportingFiles = try settings.values.flatMap { try $0.supportingFiles() }
-        try sources.stageSupportingFiles(supportingFiles, in: workspace.stage)
+        try sources.stageSupportingFiles(supportingFiles, in: workspace.stage, derivedData: workspace.cache.discoveryBuild)
         let policy = workspace.policy
         let graph = TargetGraph(layout: layout, settings: settings, policy: policy, options: options)
         let inventory = try graph.resolve(in: workspace.stage, schemes: schemes)

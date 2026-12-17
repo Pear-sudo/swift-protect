@@ -18,11 +18,15 @@ enum ReleasePipeline {
                                         binaryCheck: policy.binaryCheck ?? .originalSpellings)
 
         let index = try await build.buildIndex()
-        let rewrite = try rewriteStagedSources(build, catalog: catalog, index: index, namingSeed: namingSeed)
+        let copy = try stage.copyForRewriting(to: build.cache.protected)
+        let rewrite = try rewriteStagedSources(build, into: copy, catalog: catalog, index: index, namingSeed: namingSeed)
 
-        try build.removeExcludedSources()
-        let products = try build.buildProtectedProducts(signing: project.verificationSigning)
+        try build.removeExcludedSources(from: copy)
+        let products = try build.buildProtectedProducts(from: copy, signing: project.verificationSigning)
         try verifyProducts(products, build: build, rewrite: rewrite, semanticAudit: audit)
+        try products.saveStandaloneBuilds(for: build.plan)
+        try FileManager.default.moveItem(at: copy.source, to: stage.output.appendingPathComponent("source"))
+        try issueReceipt(build, plan: rewrite.names)
         let final = try output.publish(stage.output)
         print("Verified \(build.plan.products.count) products. Release: \(final.path)")
         for archive in build.plan.archives {
@@ -39,7 +43,7 @@ enum ReleasePipeline {
         let diagnostics: DiagnosticMapping?
     }
 
-    private static func rewriteStagedSources(_ build: WorkspaceBuild, catalog: SourceCatalog,
+    private static func rewriteStagedSources(_ build: WorkspaceBuild, into copy: StagedRelease, catalog: SourceCatalog,
                                              index: CompilerIndex, namingSeed: SymmetricKey) throws -> Rewrite {
         try catalog.requireUnchangedSources()
         let policy = build.policy
@@ -60,12 +64,12 @@ enum ReleasePipeline {
             try inventory?.recordDependencySQL(in: Distribution(plan: build.plan, products: build.indexProducts))
         }
 
-        let files = try policy.concealSourceFilenames == true ? SourceFilenames.plan(for: build, ids: ids) : nil
+        let files = try policy.concealSourceFilenames == true ? SourceFilenames.plan(for: build.discovery, in: copy, ids: ids) : nil
         var diagnostics = logging.mapping
         if let files { diagnostics.sourceFiles = files.originalsByAlias }
         try ReleaseMapping.write(plan, diagnostics: diagnostics, auditSources: inventory,
                                  to: stage.output.appendingPathComponent(ReleaseMapping.filename))
-        try catalog.apply(plan, literalEdits: edits)
+        try catalog.apply(plan, literalEdits: edits, from: stage, to: copy)
         try files?.apply()
         let rewrite = Rewrite(names: plan, strings: policy.protectedStrings == nil ? nil : strings?.audit,
                               sources: inventory, diagnostics: diagnostics)
@@ -121,7 +125,6 @@ enum ReleasePipeline {
         }
         try verifyIdentities(build, plan: rewrite.names, products: products)
         try semanticReport?.requirePass()
-        try issueReceipt(build, plan: rewrite.names)
     }
 
     private static func inspectStrings(_ build: WorkspaceBuild, rewrite: Rewrite, products: BuildProducts,

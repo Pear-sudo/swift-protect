@@ -29,9 +29,8 @@ struct StagedRelease {
         return result
     }
 
-    static func create(from root: URL, inputs: [String], output: URL) throws -> Self {
+    static func create(from root: URL, inputs: [String], source: URL, output: URL) throws -> Self {
         let fm = FileManager.default
-        let source = output.appendingPathComponent("source")
         var files: [URL] = []
         for relativePath in inputs {
             let destination = source.appendingPathComponent(relativePath)
@@ -40,6 +39,15 @@ struct StagedRelease {
         }
         let stage = Self(output: output, source: source, swiftFiles: files.sorted { $0.path < $1.path })
         return stage
+    }
+
+    /// All compiler locations refer to the baseline. Redirect only the writes
+    /// so the next incremental build still sees the unmodified originals.
+    func copyForRewriting(to directory: URL) throws -> Self {
+        try FileManager.default.copyItem(at: source, to: directory)
+        let copies = swiftFiles.map { directory.appendingPathComponent(relativePath($0)) }
+        let copy = Self(output: output, source: directory, swiftFiles: copies)
+        return copy
     }
 
     private static let omitted = Set([".git", ".build", ".release-keys", ".swift-protect.json", ".swiftpm", "DerivedData", "xcuserdata", ".DS_Store", ".claude"])

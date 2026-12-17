@@ -59,7 +59,7 @@ struct XcodeWorkspace {
         try scheme.write(to: file, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: file) }
 
-        let derived = stage.output.appendingPathComponent("DiscoveryBuild")
+        let derived = cache.discoveryBuild
         let args = arguments(for: name, destination: policy.destination, derived: derived) + BuildSigning.disabled.overrides
         let output = try Command.run("xcodebuild", args + ["-showBuildSettings", "-json"], in: stage.source, capture: true)
         let settings = try TargetSettings.read(output, targets: targets, source: stage.source)

@@ -291,13 +291,18 @@ struct SourceCatalog {
         }
     }
 
-    func apply(_ plan: RenamePlan, literalEdits: [String: LiteralEdits] = [:]) throws {
+    func apply(_ plan: RenamePlan, literalEdits: [String: LiteralEdits], from original: StagedRelease,
+               to copy: StagedRelease) throws {
         let definitions = Dictionary(grouping: authoredNames.keys, by: \.file)
         let byFile = Dictionary(grouping: plan.editedSites, by: \.file)
         for path in Set(byFile.keys).union(literalEdits.keys).sorted() {
             let sites = byFile[path, default: []]
             guard let file = files[path] else { throw Failure("Missing parsed source: \(path)") }
-            let url = URL(fileURLWithPath: path)
+            let input = URL(fileURLWithPath: path)
+            let url = copy.source.appendingPathComponent(original.relativePath(input))
+            guard input.isInside(original.source), url.isInside(copy.source) else {
+                throw Failure("Source outside the staged workspace: \(path)")
+            }
             guard try Data(contentsOf: url) == file.bytes else { throw Failure("Source changed after indexing: \(path)") }
             var edits = try sites.map { site -> (Range<Int>, String) in
                 guard let range = file.offsets[site] else { throw Failure("Missing edit location in \(path)") }

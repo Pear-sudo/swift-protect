@@ -4,9 +4,9 @@ extension WorkspaceDiscovery {
     /// Compare physical locations. Foundation and Xcode can spell the same
     /// temporary directory with either /private/tmp or /tmp.
     func validateIndex(_ providers: Set<CompilationRecords.Provider>, in stage: StagedRelease,
-                       required role: DiscoveredTarget.Role) throws {
+                       required role: DiscoveredTarget.Role, derivedData: URL? = nil) throws {
         let prefix = stage.source.canonical.path + "/"
-        let output = stage.output.canonical.path + "/"
+        let output = (derivedData ?? stage.output).canonical.path + "/"
         let owned = Dictionary(uniqueKeysWithValues: targets.map { ($0.module, $0) })
         var indexed: [String: Set<String>] = [:]
         for provider in providers {

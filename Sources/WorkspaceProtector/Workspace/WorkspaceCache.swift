@@ -13,6 +13,12 @@ final class WorkspaceCache {
     }
 
     var packages: URL { directory.appendingPathComponent("SourcePackages") }
+    var original: URL { directory.appendingPathComponent("Original") }
+    var protected: URL { directory.appendingPathComponent("Protected") }
+    var discoveryBuild: URL { directory.appendingPathComponent("DiscoveryBuild") }
+    var indexBuild: URL { directory.appendingPathComponent("IndexBuild") }
+    var indexStore: URL { directory.appendingPathComponent("IndexStore") }
+    var verifiedBuild: URL { directory.appendingPathComponent("VerifiedBuild") }
 
     private var previousPins: URL { directory.appendingPathComponent("Package.resolved") }
 
@@ -45,7 +51,19 @@ final class WorkspaceCache {
         let lock = try acquireLock(in: directory)
         let cache = WorkspaceCache(directory: directory, lock: lock)
         if project.policy.packageCache == nil { try createPrivateDirectory(cache.packages) }
+        try cache.prepareWorkingDirectories()
         return cache
+    }
+
+    /// Recreate the inputs at the same paths, keeping file modification dates
+    /// from the checkout. Removed files and old random names must disappear.
+    private func prepareWorkingDirectories() throws {
+        for path in [original, protected, discoveryBuild, indexBuild, indexStore, verifiedBuild] {
+            guard path.canonical.path == path.path else { throw Failure("Unexpected cache symlink at \(path.path).") }
+        }
+        for path in [original, protected] where FileManager.default.fileExists(atPath: path.path) {
+            try FileManager.default.removeItem(at: path)
+        }
     }
 
     private static func createPrivateDirectory(_ directory: URL) throws {

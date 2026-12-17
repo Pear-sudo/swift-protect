@@ -13,10 +13,22 @@ struct BuiltProduct {
 
 struct BuildProducts {
     let derivedData: URL
+    let release: URL
     var archives: [ApplicationArchive] = []
 
     private var build: URL { derivedData.appendingPathComponent("Build") }
     private var intermediates: URL { build.appendingPathComponent("Intermediates.noindex") }
+
+    /// Archives already live in the release. Preserve regular build products
+    /// (including their resource bundles and dSYMs) without the intermediates.
+    func saveStandaloneBuilds(for plan: BuildPlan) throws {
+        let schemes = plan.builds.flatMap(\.schemes)
+        guard schemes.count > archives.count else { return }
+        let products = build.appendingPathComponent("Products")
+        let destination = release.appendingPathComponent("VerifiedBuild/Build/Products")
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: products, to: destination)
+    }
 
     func locate(_ path: String) throws -> BuiltProduct {
         let components = path.split(separator: "/")
@@ -47,7 +59,6 @@ struct BuildProducts {
     /// Read every executable inside the app from the archive, including
     /// embedded extensions and frameworks. Only link evidence comes from DerivedData.
     private func archivedProduct(_ path: String, configuration: String, archive: ApplicationArchive) throws -> BuiltProduct {
-        let release = derivedData.deletingLastPathComponent()
         let application = release.appendingPathComponent(archive.applicationPath)
         let suffix = path.dropFirst(archive.product.count + 1)
         let executable = application.appendingPathComponent(String(suffix)).canonical

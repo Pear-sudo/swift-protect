@@ -45,9 +45,7 @@ struct WorkspaceBuild {
     let discovery: WorkspaceDiscovery
     let stage: StagedRelease
     var plan: BuildPlan { discovery.plan }
-    var store: URL { stage.output.appendingPathComponent("IndexStore") }
-    var indexProducts: BuildProducts { BuildProducts(derivedData: stage.output.appendingPathComponent("IndexBuild")) }
-    private var verifiedBuild: URL { stage.output.appendingPathComponent("VerifiedBuild") }
+    var indexProducts: BuildProducts { BuildProducts(derivedData: cache.indexBuild, release: stage.output) }
 
     static func prepare(_ project: ProjectInput, output: ReleaseDestination) throws -> Self {
         let options = project.discovery
@@ -57,7 +55,7 @@ struct WorkspaceBuild {
         let selected = inputs.map { project.root.appendingPathComponent($0) }
         let directory = try output.reserve(outside: selected)
         let cache = try WorkspaceCache.acquire(for: project, beside: directory, outside: selected)
-        let stage = try StagedRelease.create(from: project.root, inputs: inputs, output: directory)
+        let stage = try StagedRelease.create(from: project.root, inputs: inputs, source: cache.original, output: directory)
         let workspace = XcodeWorkspace(stage: stage, policy: project.policy, cache: cache)
         let report = try WorkspaceDiscovery.discover(layout, workspace: workspace, options: options)
 
@@ -83,24 +81,29 @@ struct WorkspaceBuild {
     }
 
     func buildIndex() async throws -> CompilerIndex {
+        let inputs = try IndexInputs.capture(for: self)
+        let changed = try inputs.prepare(cache)
         let derived = indexProducts.derivedData
-        try runSchemes(in: indexProducts, settings: indexSettings(for: store) + BuildSigning.disabled.overrides)
-        let records = try await CompilationRecords.read(store: store)
-        try discovery.validateIndex(records.providers, in: stage, required: .protected)
+        let settings = indexSettings(for: cache.indexStore) + BuildSigning.disabled.overrides
+        let start = Date()
+        try runSchemes(from: stage, in: indexProducts, settings: settings)
+        let records = try await CompilationRecords.read(store: cache.indexStore, changedSources: changed, startedAt: start)
+        try discovery.validateIndex(records.providers, in: stage, required: .protected, derivedData: derived)
         try discovery.validateProducts(in: derived.appendingPathComponent("Build/Products"))
+        try inputs.markIndexed(in: cache)
         let index = CompilerIndex(records: records)
         return index
     }
 
     /// Wait until filename membership has been checked against the original
     /// project references. Only the staging copy is ever modified.
-    func removeExcludedSources() throws {
+    func removeExcludedSources(from copy: StagedRelease) throws {
         let packageSources = Set(discovery.targets.filter {
             $0.role == .excludedUnrelated && $0.container.hasSuffix("Package.swift")
         }.flatMap(\.sources))
         for path in discovery.excludedTargetSources {
-            let file = stage.source.appendingPathComponent(path)
-            guard file.isInside(stage.source) else { throw Failure("Invalid staged test path \(path).") }
+            let file = copy.source.appendingPathComponent(path)
+            guard file.isInside(copy.source) else { throw Failure("Invalid excluded source path \(path).") }
             // SwiftPM requires the targets of declared products to contain
             // sources even if no selected scheme builds those products.
             if packageSources.contains(path) {
@@ -111,13 +114,13 @@ struct WorkspaceBuild {
         }
     }
 
-    func buildProtectedProducts(signing: BuildSigning) throws -> BuildProducts {
+    func buildProtectedProducts(from copy: StagedRelease, signing: BuildSigning) throws -> BuildProducts {
         // A normal macOS build can leave the linker's debug map in the executable.
         // Apply Xcode's distribution stripping after producing the private dSYM.
         let settings = ["COMPILER_INDEX_STORE_ENABLE=NO", "DEBUG_INFORMATION_FORMAT=dwarf-with-dsym",
                         "DEPLOYMENT_POSTPROCESSING=YES", "STRIP_INSTALLED_PRODUCT=YES"]
-        let products = BuildProducts(derivedData: verifiedBuild, archives: plan.archives)
-        try runSchemes(in: products, settings: settings + signing.overrides)
+        let products = BuildProducts(derivedData: cache.verifiedBuild, release: stage.output, archives: plan.archives)
+        try runSchemes(from: copy, in: products, settings: settings + signing.overrides)
         return products
     }
 
@@ -128,18 +131,19 @@ struct WorkspaceBuild {
         return settings
     }
 
-    private func runSchemes(in products: BuildProducts, settings: [String]) throws {
+    private func runSchemes(from stage: StagedRelease, in products: BuildProducts, settings: [String]) throws {
         let workspace = XcodeWorkspace(stage: stage, policy: policy, cache: cache)
         for selection in plan.builds {
             for scheme in selection.schemes {
                 let arguments = workspace.arguments(for: scheme, destination: selection.destination, derived: products.derivedData)
                 let archive = products.archives.first { $0.scheme == scheme && $0.destination == selection.destination }
-                try runXcode(arguments + settings, scheme: scheme, derived: products.derivedData, archive: archive)
+                try runXcode(arguments + settings, in: stage, scheme: scheme, derived: products.derivedData, archive: archive)
             }
         }
     }
 
-    private func runXcode(_ arguments: [String], scheme: String, derived: URL, archive: ApplicationArchive?) throws {
+    private func runXcode(_ arguments: [String], in stage: StagedRelease, scheme: String, derived: URL,
+                          archive: ApplicationArchive?) throws {
         var command = ["-quiet"] + arguments
         if let archive {
             let path = stage.output.appendingPathComponent(archive.filename)
