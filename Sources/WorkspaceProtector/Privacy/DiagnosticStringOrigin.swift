@@ -4,14 +4,12 @@ import Foundation
 /// compiled into a linked package. Require evidence from this product before
 /// attributing a match to either source.
 struct DiagnosticStringOrigin {
-    private let executable: URL
-    private let products: URL
+    private let product: BuiltProduct
     private let ownedModules: Set<String>
     private var metadataRanges: [Range<Int>]?
 
-    init(executable: URL, products: URL, ownedModules: Set<String>) {
-        self.executable = executable
-        self.products = products
+    init(product: BuiltProduct, ownedModules: Set<String>) {
+        self.product = product
         self.ownedModules = ownedModules
     }
 
@@ -22,7 +20,7 @@ struct DiagnosticStringOrigin {
     }
 
     private func readMetadataRanges(in bytes: Data) throws -> [Range<Int>] {
-        let file = BinaryContents(bytes: bytes, name: executable.lastPathComponent)
+        let file = BinaryContents(bytes: bytes, name: product.executable.lastPathComponent)
         let image = try MachOImage.read(file)
         let ranges = image?.regions.filter(\.isRuntimeName).map(\.bytes) ?? []
         return ranges
@@ -31,16 +29,14 @@ struct DiagnosticStringOrigin {
     /// A match in an owned object, an unknown input, or an ambiguous link
     /// manifest prevents an exemption. Only record the package object names.
     func dependencyObjects(containing text: Data) throws -> [String] {
-        let build = products.deletingLastPathComponent()
-        let intermediates = build.appendingPathComponent("Intermediates.noindex")
-        let relative = executable.canonical.pathComponents.dropFirst(products.canonical.pathComponents.count)
-        guard let configuration = relative.first, let list = linkFileList(in: intermediates, configuration: configuration)
-        else { return [] }
+        let intermediates = product.intermediates
+        let build = intermediates.deletingLastPathComponent()
+        let packageDirectory = product.configurationDirectory
+        guard let list = linkFileList(in: intermediates, configuration: packageDirectory.lastPathComponent) else { return [] }
         // Xcode writes one path per line for native targets. Package targets
         // can use a single line. Keep spaces within individual paths intact.
         let contents = try String(contentsOf: list, encoding: .utf8)
         let inputs = contents.replacingOccurrences(of: ".o /", with: ".o\n/").split(whereSeparator: \.isNewline)
-        let packageDirectory = products.canonical.appendingPathComponent(configuration)
         var dependencies: Set<String> = []
         var hasLocalInput = false
         for input in inputs {
@@ -60,7 +56,7 @@ struct DiagnosticStringOrigin {
     }
 
     private func linkFileList(in intermediates: URL, configuration: String) -> URL? {
-        let expected = executable.lastPathComponent + ".LinkFileList"
+        let expected = product.executable.lastPathComponent + ".LinkFileList"
         guard let files = FileManager.default.enumerator(at: intermediates, includingPropertiesForKeys: nil) else {
             return nil
         }

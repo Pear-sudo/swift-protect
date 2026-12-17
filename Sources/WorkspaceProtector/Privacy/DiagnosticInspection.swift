@@ -13,11 +13,9 @@ struct DiagnosticInspection: Encodable {
 
     var passed: Bool { remainingSourceFiles.isEmpty && remainingTemplates.isEmpty }
 
-    static func inspect(product: String, directory: URL, mapping: DiagnosticMapping,
+    static func inspect(product: BuiltProduct, mapping: DiagnosticMapping,
                         modules: Set<String>) throws -> Self {
-        let binary = directory.appendingPathComponent(product)
-        guard binary.isInside(directory) else { throw Failure("Invalid diagnostic product path \(product).") }
-        let contents = try Data(contentsOf: binary, options: .mappedIfSafe)
+        let contents = try Data(contentsOf: product.executable, options: .mappedIfSafe)
         let index = SourceFilenameIndex.build(modules: modules, originals: mapping.sourceFiles.values)
         let filenames = Set(index.names(in: contents).values)
         let leaks = mapping.sourceFiles.filter { filenames.contains(URL(fileURLWithPath: $0.value).lastPathComponent) }
@@ -25,7 +23,7 @@ struct DiagnosticInspection: Encodable {
         // A category can also be a user-facing word or a database table.
         // Report exact string matches separately without labeling them leaks.
         let categories = mapping.categories.filter { contents.range(of: Data(("\0" + $0.value + "\0").utf8)) != nil }
-        let result = Self(product: product, sourceAliases: filenames.intersection(mapping.sourceFiles.keys).count,
+        let result = Self(product: product.path, sourceAliases: filenames.intersection(mapping.sourceFiles.keys).count,
                           eventIDs: count(mapping.events.keys, in: contents),
                           categoryIDs: count(mapping.categories.keys, in: contents),
                           remainingSourceFiles: leaks.keys.sorted(), remainingTemplates: templates.keys.sorted(),

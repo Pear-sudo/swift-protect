@@ -19,8 +19,8 @@ enum ReleasePipeline {
         let rewrite = try rewriteStagedSources(build, catalog: catalog, index: index, namingSeed: namingSeed)
 
         try build.removeExcludedTestSources()
-        try build.verifyBuild(signing: project.verificationSigning)
-        try verifyProducts(build, rewrite: rewrite, semanticAudit: audit)
+        let products = try build.buildProtectedProducts(signing: project.verificationSigning)
+        try verifyProducts(products, build: build, rewrite: rewrite, semanticAudit: audit)
         let final = try output.publish(stage.output)
         print("Verified \(build.plan.products.count) products. Release: \(final.path)")
         print("Open \(final.appendingPathComponent("source").appendingPathComponent(policy.workspace).path)")
@@ -51,8 +51,7 @@ enum ReleasePipeline {
         let strings = try protectStrings(build, catalog: catalog, evidence: evidence, sources: sources, edits: &edits)
         var inventory = strings?.sources
         if policy.protectedStrings?.sql == true, inventory != nil {
-            let baseline = stage.output.appendingPathComponent("IndexBuild/Build/Products")
-            try inventory?.recordDependencySQL(in: Distribution(plan: build.plan, products: baseline))
+            try inventory?.recordDependencySQL(in: Distribution(plan: build.plan, products: build.indexProducts))
         }
 
         let files = try policy.concealSourceFilenames == true ? SourceFilenames.plan(for: build, ids: ids) : nil
@@ -99,9 +98,8 @@ enum ReleasePipeline {
         return strings
     }
 
-    private static func verifyProducts(_ build: WorkspaceBuild, rewrite: Rewrite,
+    private static func verifyProducts(_ products: BuildProducts, build: WorkspaceBuild, rewrite: Rewrite,
                                        semanticAudit: SemanticAudit?) throws {
-        let products = build.verifiedBuild.appendingPathComponent("Build/Products")
         let mapping = build.stage.output.appendingPathComponent(ReleaseMapping.filename)
         let strings = try inspectStrings(build, rewrite: rewrite, products: products, mapping: mapping)
         let semanticReport = try semanticAudit?.inspect(Distribution(plan: build.plan, products: products), mapping: mapping)
@@ -120,7 +118,7 @@ enum ReleasePipeline {
         try issueReceipt(build, plan: rewrite.names)
     }
 
-    private static func inspectStrings(_ build: WorkspaceBuild, rewrite: Rewrite, products: URL,
+    private static func inspectStrings(_ build: WorkspaceBuild, rewrite: Rewrite, products: BuildProducts,
                                        mapping: URL) throws -> StringAudit? {
         guard var audit = rewrite.strings else { return nil }
         try audit.inspect(build.plan, in: products)
@@ -132,11 +130,11 @@ enum ReleasePipeline {
         return audit
     }
 
-    private static func verifyIdentities(_ build: WorkspaceBuild, plan: RenamePlan, products: URL) throws {
+    private static func verifyIdentities(_ build: WorkspaceBuild, plan: RenamePlan, products: BuildProducts) throws {
         let output = build.stage.output
         let report = output.appendingPathComponent("inspection.json")
         if build.policy.binaryCheck == .linkedIdentities {
-            let baseline = output.appendingPathComponent("IndexBuild/Build/Products")
+            let baseline = build.indexProducts
             let inspections = try build.plan.products.map {
                 try LinkedIdentityInspection.inspect(product: $0, baseline: baseline, transformed: products, entries: plan.entries)
             }
@@ -145,7 +143,7 @@ enum ReleasePipeline {
                 throw Failure("Renamed identities still present in linked products. See inspection.json.")
             }
         } else {
-            let verifier = BinaryVerifier(productsDirectory: products)
+            let verifier = BinaryVerifier(products: products)
             let originals = Set(plan.entries.map(\.original))
             let inspections = try build.plan.products.map { try verifier.inspect($0, names: originals) }
             try writeJSON(inspections, to: report)
@@ -163,12 +161,12 @@ enum ReleasePipeline {
         try writeJSON(receipt, to: output.appendingPathComponent("verified.json"))
     }
 
-    private static func verifyDiagnostics(_ build: WorkspaceBuild, products: URL) throws {
+    private static func verifyDiagnostics(_ build: WorkspaceBuild, products: BuildProducts) throws {
         let output = build.stage.output
         let mapping = try DiagnosticMapping.read(from: output.appendingPathComponent(ReleaseMapping.filename))
         let modules = Set(build.plan.modules)
         let results = try build.plan.products.map {
-            try DiagnosticInspection.inspect(product: $0, directory: products, mapping: mapping, modules: modules)
+            try DiagnosticInspection.inspect(product: products.locate($0), mapping: mapping, modules: modules)
         }
         try writeJSON(results, to: output.appendingPathComponent("diagnostics.json"))
         guard results.allSatisfy(\.passed) else {

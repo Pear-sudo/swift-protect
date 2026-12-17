@@ -10,11 +10,10 @@ struct ProductInspection: Encodable {
 }
 
 struct BinaryVerifier {
-    let productsDirectory: URL
+    let products: BuildProducts
 
     func inspect(_ path: String, names: Set<String>) throws -> ProductInspection {
-        let binary = productsDirectory.appendingPathComponent(path).canonical
-        guard binary.isInside(productsDirectory) else { throw Failure("Product resolves outside build directory: \(path)") }
+        let binary = try products.locate(path).executable
         let bytes = try Data(contentsOf: binary, options: .mappedIfSafe)
         let magic = bytes.prefix(4).map { String(format: "%02x", $0) }.joined()
         let machO = ["feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca"]
@@ -41,7 +40,7 @@ struct LinkedIdentityInspection: Encodable {
     let comparedDebugSymbols: Bool
     let comparedAppIntentsMetadata: Bool
 
-    static func inspect(product: String, baseline: URL, transformed: URL,
+    static func inspect(product: String, baseline: BuildProducts, transformed: BuildProducts,
                         entries: [RenameEntry]) throws -> Self {
         let original = try LinkedProduct.locate(product, in: baseline)
         let rewritten = try LinkedProduct.locate(product, in: transformed)

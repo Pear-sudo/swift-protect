@@ -27,14 +27,12 @@ struct StringInspection: Encodable {
     private(set) var dependencyMatches: [DependencyMatch] = []
     let remainingSQL: [SQLMatch]
 
-    static func inspect(product: String, directory: URL, modules: Set<String>, protectedParts: [Data: [Int]],
+    static func inspect(product: BuiltProduct, modules: Set<String>, protectedParts: [Data: [Int]],
                         literals: [StringAudit.Entry]) throws -> Self {
-        let executable = directory.appendingPathComponent(product)
-        guard executable.isInside(directory) else { throw Failure("Invalid executable path \(product).") }
-        let bytes = try Data(contentsOf: executable, options: .mappedIfSafe)
+        let bytes = try Data(contentsOf: product.executable, options: .mappedIfSafe)
         let sql = bytes.withUnsafeBytes { findSQL(in: $0) }
-        var inspection = Self(product: product, remainingSQL: sql)
-        var origin = DiagnosticStringOrigin(executable: executable, products: directory, ownedModules: modules)
+        var inspection = Self(product: product.path, remainingSQL: sql)
+        var origin = DiagnosticStringOrigin(product: product, ownedModules: modules)
         for (text, indices) in protectedParts {
             let offsets = find(text, in: bytes)
             guard !offsets.isEmpty else { continue }

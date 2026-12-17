@@ -5,15 +5,12 @@ struct LinkedProduct {
     let executable: URL
     let debugSymbols: URL?
 
-    static func locate(_ productPath: String, in products: URL) throws -> Self {
-        let executable = products.appendingPathComponent(productPath).canonical
-        guard executable.isInside(products), let configuration = productPath.split(separator: "/").first else {
-            throw Failure("Product resolves outside build directory: \(productPath)")
-        }
-        let configurationDirectory = products.appendingPathComponent(String(configuration))
-        let debugFile = debugSymbolFile(for: executable, in: configurationDirectory).canonical
+    static func locate(_ productPath: String, in products: BuildProducts) throws -> Self {
+        let location = try products.locate(productPath)
+        let executable = location.executable
+        let debugFile = debugSymbolFile(for: location).canonical
         var matchingSymbols: URL?
-        if debugFile.isInside(products), FileManager.default.fileExists(atPath: debugFile.path) {
+        if debugFile.isInside(location.symbolsDirectory), FileManager.default.fileExists(atPath: debugFile.path) {
             let executableIDs = try buildIDs(in: executable)
             let symbolIDs = try buildIDs(in: debugFile)
             if !executableIDs.isEmpty && executableIDs == symbolIDs { matchingSymbols = debugFile }
@@ -35,15 +32,14 @@ struct LinkedProduct {
         return sortedNames
     }
 
-    private static func debugSymbolFile(for executable: URL, in configuration: URL) -> URL {
-        var bundle = executable.deletingLastPathComponent()
-        while bundle.isInside(configuration) {
-            if ["app", "appex", "framework", "xpc", "bundle"].contains(bundle.pathExtension) { break }
-            bundle.deleteLastPathComponent()
+    private static func debugSymbolFile(for product: BuiltProduct) -> URL {
+        let bundles = ["app", "appex", "framework", "xpc", "bundle"]
+        let bundle = product.path.split(separator: "/").dropLast().last { component in
+            bundles.contains((String(component) as NSString).pathExtension)
         }
-        let productName = bundle.isInside(configuration) ? bundle.lastPathComponent : executable.lastPathComponent
-        let file = configuration.appendingPathComponent(productName + ".dSYM/Contents/Resources/DWARF")
-            .appendingPathComponent(executable.lastPathComponent)
+        let productName = bundle.map(String.init) ?? product.executable.lastPathComponent
+        let file = product.symbolsDirectory.appendingPathComponent(productName + ".dSYM/Contents/Resources/DWARF")
+            .appendingPathComponent(product.executable.lastPathComponent)
         return file
     }
 

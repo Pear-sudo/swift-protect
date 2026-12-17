@@ -45,7 +45,8 @@ struct WorkspaceBuild {
     let stage: StagedRelease
     var plan: BuildPlan { discovery.plan }
     var store: URL { stage.output.appendingPathComponent("IndexStore") }
-    var verifiedBuild: URL { stage.output.appendingPathComponent("VerifiedBuild") }
+    var indexProducts: BuildProducts { BuildProducts(derivedData: stage.output.appendingPathComponent("IndexBuild")) }
+    private var verifiedBuild: URL { stage.output.appendingPathComponent("VerifiedBuild") }
 
     static func prepare(_ project: ProjectInput, output: ReleaseDestination) throws -> Self {
         let options = project.discovery
@@ -77,7 +78,7 @@ struct WorkspaceBuild {
     }
 
     func buildIndex() async throws -> CompilerIndex {
-        let derived = stage.output.appendingPathComponent("IndexBuild")
+        let derived = indexProducts.derivedData
         try runSchemes(in: derived, settings: indexSettings(for: store) + BuildSigning.disabled.overrides)
         let records = try await CompilationRecords.read(store: store)
         try discovery.validateIndex(records.providers, in: stage, required: .protected)
@@ -96,12 +97,14 @@ struct WorkspaceBuild {
         }
     }
 
-    func verifyBuild(signing: BuildSigning) throws {
+    func buildProtectedProducts(signing: BuildSigning) throws -> BuildProducts {
         // A normal macOS build can leave the linker's debug map in the executable.
         // Apply Xcode's distribution stripping after producing the private dSYM.
         let settings = ["COMPILER_INDEX_STORE_ENABLE=NO", "DEBUG_INFORMATION_FORMAT=dwarf-with-dsym",
                         "DEPLOYMENT_POSTPROCESSING=YES", "STRIP_INSTALLED_PRODUCT=YES"]
         try runSchemes(in: verifiedBuild, settings: settings + signing.overrides)
+        let products = BuildProducts(derivedData: verifiedBuild)
+        return products
     }
 
     private func indexSettings(for store: URL) -> [String] {

@@ -23,10 +23,10 @@ struct StringAudit: Encodable {
         case discovered, protected, protectedByCategory, preservedByReason, literals, products
     }
 
-    mutating func inspect(_ plan: BuildPlan, in directory: URL) throws {
+    mutating func inspect(_ plan: BuildPlan, in output: BuildProducts) throws {
         let modules = Set(plan.modules)
         products = try plan.products.map {
-            try StringInspection.inspect(product: $0, directory: directory, modules: modules,
+            try StringInspection.inspect(product: output.locate($0), modules: modules,
                                          protectedParts: protectedParts, literals: literals)
         }
     }

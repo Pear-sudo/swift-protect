@@ -31,24 +31,10 @@ struct Distribution {
         format = artifact.pathExtension
     }
 
-    init(plan: BuildPlan, products: URL) throws {
-        var apps = Set<URL>()
-        var binaries: [URL] = []
-        for path in plan.products {
-            let file = products.appendingPathComponent(path)
-            guard file.isInside(products) else { throw Failure("Invalid product \(path).") }
-            binaries.append(file)
-            var parent = products
-            for component in path.split(separator: "/") {
-                parent.appendPathComponent(String(component))
-                if parent.pathExtension == "app" {
-                    guard parent.isInside(products) else { throw Failure("Invalid bundle \(path).") }
-                    apps.insert(parent)
-                    break
-                }
-            }
-        }
-        roots = apps.isEmpty ? binaries : apps.sorted { $0.path < $1.path }
+    init(plan: BuildPlan, products: BuildProducts) throws {
+        let binaries = try plan.products.map(products.locate)
+        let apps = Set(binaries.compactMap(\.application))
+        roots = apps.isEmpty ? binaries.map(\.executable) : apps.sorted { $0.path < $1.path }
         ipa = nil
         format = apps.isEmpty ? "products" : "app"
     }

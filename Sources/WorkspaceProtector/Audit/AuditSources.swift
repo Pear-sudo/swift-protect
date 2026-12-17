@@ -97,9 +97,9 @@ struct AuditSources: Codable {
     }
 
     /// Preserve the linker evidence only for the exact bytes that were inspected.
-    mutating func recordDependencies(_ inspections: [StringInspection], products: URL) throws {
+    mutating func recordDependencies(_ inspections: [StringInspection], products: BuildProducts) throws {
         for inspection in inspections where !inspection.dependencyMatches.isEmpty {
-            let file = products.appendingPathComponent(inspection.product)
+            let file = try products.locate(inspection.product).executable
             let digest = try AuditDigest.of(Data(contentsOf: file, options: .mappedIfSafe))
             for item in inspection.dependencyMatches {
                 linkedObjects[digest, default: [:]][item.match.offset] = item.objects
