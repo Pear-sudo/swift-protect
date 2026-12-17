@@ -148,7 +148,9 @@ struct WorkspaceBuild {
         var command = ["-quiet"] + arguments
         if let archive {
             let path = stage.output.appendingPathComponent(archive.filename)
-            command += ["-archivePath", path.path]
+            // Archive recreates its intermediate products even with stable
+            // DerivedData. Let Xcode replay work for identical compiler inputs.
+            command += ["-archivePath", path.path, "COMPILATION_CACHE_ENABLE_CACHING=YES"]
         }
         let action = archive == nil ? "build" : "archive"
         print("\(action) \(scheme) [\(derived.lastPathComponent)]")

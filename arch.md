@@ -21,6 +21,8 @@ The cache is private to an output parent and a canonical input workspace or proj
 - `Original/` receives the selected inputs at stable paths with the checkout's modification dates. `DiscoveryBuild/` isolates Xcode's settings query. `IndexBuild/` and `IndexStore/` belong to the unsigned baseline.
 - `Protected/` is a separate working copy. The rewrite uses a fresh random key. Only its build uses `VerifiedBuild/`. Archive output goes directly into the new release. After verification the protector saves the protected source and any standalone products in that release before writing the receipt.
 
+Xcode recreates the archive intermediates on each run. For archives the protector enables `COMPILATION_CACHE_ENABLE_CACHING` so supported toolchains can reuse compilation results for unchanged inputs, including package dependencies. Xcode still creates a new archive and the protector checks that archive on every run.
+
 The index records the target graph, build settings files, package pins and toolchain in a fingerprint. A changed context or interrupted indexing pass invalidates compilation state. For an ordinary Swift edit the protector compares source digests, updates timestamps on changed files in the staged copy and rejects old index units for those files. It validates module and file coverage on every run. Xcode decides which individual compilation tasks can be reused.
 
 ## From compiler records to source edits
