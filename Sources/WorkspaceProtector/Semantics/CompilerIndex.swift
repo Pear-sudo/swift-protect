@@ -232,7 +232,10 @@ struct CompilerIndex {
         }
         recordDispatch(of: occurrence, at: site, usr: usr, source: source, evidence: &evidence)
         let writtenSite: SourceSite
-        if source.canEdit(site, spelling: spelling) {
+        if symbol.kind == .macro, occurrence.roles.contains(.reference),
+           let name = source.macroIdentifiers.qualifiedAttributeNames[site], source.canEdit(name, spelling: spelling) {
+            writtenSite = name
+        } else if source.canEdit(site, spelling: spelling) {
             writtenSite = site
         } else if symbol.kind == .enum, occurrence.roles.contains(.reference),
                   let base = source.explicitBases[site], evidence.bindings[base]?.contains(usr) == true {

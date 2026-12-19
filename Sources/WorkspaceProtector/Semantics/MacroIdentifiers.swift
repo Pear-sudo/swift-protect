@@ -35,6 +35,7 @@ struct MacroIdentifiers {
     private var declaredOutputs: [Name: [SourceSite: Set<SourceSite>]] = [:]
     private var literals: [String: Set<SourceSite>] = [:]
     private var invocations: [SourceSite: SourceSite] = [:]
+    private(set) var qualifiedAttributeNames: [SourceSite: SourceSite] = [:]
 
     init(selected: [String: Set<String>], acceptsInputs: Bool) {
         self.selected = selected
@@ -75,7 +76,15 @@ struct MacroIdentifiers {
             ?? parent.as(AttributeSyntax.self)?.attributeName.lastToken(viewMode: .sourceAccurate)
         guard let name else { return }
         let location = locations.location(for: name.positionAfterSkippingLeadingTrivia)
-        invocations[anchor] = SourceSite(file: anchor.file, line: location.line, column: location.column)
+        let nameSite = SourceSite(file: anchor.file, line: location.line, column: location.column)
+        invocations[anchor] = nameSite
+        // Swift can index @Module.Macro at the start of Module. Only Macro
+        // is the identifier that a reference to the macro may rewrite.
+        if let attribute = parent.as(AttributeSyntax.self), attribute.attributeName.is(MemberTypeSyntax.self) {
+            let start = locations.location(for: attribute.attributeName.positionAfterSkippingLeadingTrivia)
+            let qualifier = SourceSite(file: anchor.file, line: start.line, column: start.column)
+            qualifiedAttributeNames[qualifier] = nameSite
+        }
         guard acceptsInputs, let attribute = parent.as(AttributeSyntax.self),
               let declaration = attribute.parent?.parent, let inputs = Self.inputs(of: declaration, marker: name.text)
         else { return }
