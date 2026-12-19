@@ -20,7 +20,7 @@ struct ProtectedStrings {
     mutating func collect(in stage: StagedRelease, catalog: SourceCatalog, evidence: SemanticEvidence, contracts: SourceContracts,
                           edits: inout [String: LiteralEdits]) throws {
         let markers = try selector.policy.markers(in: catalog, using: evidence)
-        let arguments = try ArgumentContracts.bind(contracts, to: evidence.calls)
+        let arguments = try ArgumentContracts.bind(contracts, using: evidence, edits: &edits)
         for file in stage.swiftFiles {
             let indexedPath = file.canonical.path
             guard evidence.modulesByPath[indexedPath]?.isEmpty == false else { continue }

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftParser
+import SwiftProtectSyntax
 import SwiftSyntax
 
 /// Local annotations describe contracts Xcode cannot infer. A parameter belongs
@@ -12,17 +13,23 @@ struct SourceContracts {
     private var sourceText: Set<String> = []
     private var onDemandDirectories: Set<String> = []
     private(set) var preservedLogs: Set<SourceSite> = []
-    private(set) var arguments: [SourceSite: [String: LiteralSelection]] = [:]
+    private var arguments: [SourceSite: [String: LiteralSelection]] = [:]
+    private var diagnosticMarkers: [SourceSite: (attribute: AttributeSyntax, locations: SourceLocationConverter)] = [:]
 
     static func read(in stage: StagedRelease, productionSources: Set<String>) throws -> Self {
         var contracts = Self()
         for path in productionSources.sorted() {
             let file = stage.source.appendingPathComponent(path)
             let source = try String(contentsOf: file, encoding: .utf8)
-            guard source.contains("// swift-protect:") else { continue }
+            guard source.contains("// swift-protect:") || source.contains("ProtectDiagnostic") else { continue }
             let tree = Parser.parse(source: source)
             let locations = SourceLocationConverter(fileName: path, tree: tree)
             for token in tree.tokens(viewMode: .sourceAccurate) {
+                if token.tokenKind == .atSign, let attribute = token.parent?.as(AttributeSyntax.self),
+                   let name = attribute.attributeName.lastToken(viewMode: .sourceAccurate), name.text == "ProtectDiagnostic" {
+                    let site = Self.site(of: name, file: file.canonical.path, locations: locations)
+                    contracts.diagnosticMarkers[site] = (attribute, locations)
+                }
                 for piece in token.leadingTrivia {
                     guard case .lineComment(let text) = piece, text.hasPrefix("// swift-protect:") else { continue }
                     let words = text.dropFirst("// swift-protect:".count).split(whereSeparator: \.isWhitespace).map(String.init)
@@ -57,32 +64,52 @@ struct SourceContracts {
                 try recordMacro(macro, words: words, invalid: invalid)
                 return
             }
-            if let function = node.as(FunctionDeclSyntax.self) {
-                try recordParameter(words, in: function.signature, name: function.name)
-                return
-            }
-            if let initializer = node.as(InitializerDeclSyntax.self) {
-                try recordParameter(words, in: initializer.signature, name: initializer.initKeyword)
+            if node.is(FunctionDeclSyntax.self) || node.is(InitializerDeclSyntax.self) {
+                guard words.count == 2, ["diagnostic", "argument"].contains(words[0]),
+                      let parameter = try? ProtectedParameter.resolve(named: words[1], on: node) else { throw invalid }
+                let site = Self.site(of: parameter.declarationName, file: file.canonical.path, locations: locations)
+                guard arguments[site]?[parameter.argumentLabel] == nil else { throw invalid }
+                arguments[site, default: [:]][parameter.argumentLabel] = words[0] == "diagnostic" ? .diagnostic : .configuredArgument
                 return
             }
             parent = node.parent
         }
         throw invalid
+    }
 
-        func recordParameter(_ words: [String], in signature: FunctionSignatureSyntax, name: TokenSyntax) throws {
-            let parameters = signature.parameterClause.parameters
-            guard words.count == 2, ["diagnostic", "argument"].contains(words[0]),
-                  let parameter = parameters.first(where: { ($0.secondName ?? $0.firstName).text == words[1] }),
-                  ["String", "Swift.String", "String?", "Swift.String?"].contains(parameter.type.trimmedDescription) else { throw invalid }
-            let label = parameter.firstName.text
-            guard label == "_" ? parameter == parameters.first : parameters.filter({ $0.firstName.text == label }).count == 1 else {
-                throw invalid
+    /// Resolve the attribute through the compiler so an unrelated macro with
+    /// the same spelling cannot change which strings we protect.
+    func resolveArguments(using evidence: SemanticEvidence, edits: inout [String: LiteralEdits]) throws -> [SourceSite: [String: LiteralSelection]] {
+        var selections = arguments
+        for (marker, syntax) in diagnosticMarkers {
+            guard try evidence.isSwiftProtectMarker(at: marker) else { continue }
+            let attribute = syntax.attribute
+            guard let declaration = attribute.parent?.parent else { throw Failure("Missing declaration at \(marker).") }
+            let parameter = try ProtectedParameter.diagnostic(attribute, on: declaration)
+            let site = Self.site(of: parameter.declarationName, file: marker.file, locations: syntax.locations)
+            guard selections[site]?[parameter.argumentLabel] == nil else {
+                throw Failure("Duplicate protection for the same parameter at \(marker.file):\(marker.line).")
             }
-            let position = locations.location(for: name.positionAfterSkippingLeadingTrivia)
-            let site = SourceSite(file: file.canonical.path, line: position.line, column: position.column)
-            guard arguments[site]?[label] == nil else { throw invalid }
-            arguments[site, default: [:]][label] = words[0] == "diagnostic" ? .diagnostic : .configuredArgument
+            selections[site, default: [:]][parameter.argumentLabel] = .diagnostic
+            edits[marker.file, default: LiteralEdits()].replacements.append(Self.removeMarker(attribute))
         }
+        return selections
+    }
+
+    /// Once the parameter is selected, its original name may no longer exist
+    /// in the rewritten function. Keep line numbers stable for diagnostics.
+    private static func removeMarker(_ attribute: AttributeSyntax) -> SourceEdit {
+        let start = attribute.positionAfterSkippingLeadingTrivia.utf8Offset
+        let end = attribute.endPositionBeforeTrailingTrivia.utf8Offset
+        let newlines = attribute.trimmedDescription.filter(\.isNewline)
+        let edit = SourceEdit(range: start..<end, replacement: newlines.isEmpty ? " " : newlines)
+        return edit
+    }
+
+    private static func site(of name: TokenSyntax, file: String, locations: SourceLocationConverter) -> SourceSite {
+        let position = locations.location(for: name.positionAfterSkippingLeadingTrivia)
+        let site = SourceSite(file: file, line: position.line, column: position.column)
+        return site
     }
 
     private mutating func recordMacro(_ macro: MacroDeclSyntax, words: [String], invalid: Failure) throws {
