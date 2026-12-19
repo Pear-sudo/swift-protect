@@ -1,10 +1,22 @@
 import SwiftCompilerPlugin
+import SwiftProtectSyntax
 import SwiftSyntax
 import SwiftSyntaxMacros
 
 @main
 struct SwiftProtectPlugin: CompilerPlugin {
-    let providingMacros: [Macro.Type] = [DeclarationMarker.self, StringMarker.self]
+    let providingMacros: [Macro.Type] = [DeclarationMarker.self, DiagnosticMarker.self, StringMarker.self]
+}
+
+struct DiagnosticMarker: PeerMacro {
+    static func expansion(
+        of node: AttributeSyntax,
+        providingPeersOf declaration: some DeclSyntaxProtocol,
+        in context: some MacroExpansionContext
+    ) throws -> [DeclSyntax] {
+        _ = try ProtectedParameter.diagnostic(node, on: declaration)
+        return []
+    }
 }
 
 /// The CLI reads the annotation from source. Swift needs no extra declarations.

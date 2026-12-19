@@ -48,6 +48,20 @@ public macro MacroInput() = #externalMacro(module: "SwiftProtectPlugin", type: "
 @attached(peer)
 public macro MacroInputCases() = #externalMacro(module: "SwiftProtectPlugin", type: "DeclarationMarker")
 
+/// Tells swift-protect to hide the fixed text in string literals passed to
+/// a diagnostic parameter. The function still receives the original message.
+///
+/// Use `@ProtectDiagnostic` if the function or initializer has just one
+/// `String` or `String?` parameter. Otherwise, give its name inside the function.
+///
+///     @ProtectDiagnostic("message")
+///     func report(_ message: String, category: String) { ... }
+///
+/// The selected parameter must have a unique argument label or be the first
+/// parameter if unlabeled. This does not hide values written to a log at runtime.
+@attached(peer)
+public macro ProtectDiagnostic(_ parameter: String? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "DiagnosticMarker")
+
 // swift-protect: string-markers
 /// Tells the protector to hide the text of a string literal in the compiled app.
 /// For example, in `#protectString("Hello, \(name)")`, the protector hides

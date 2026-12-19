@@ -16,7 +16,12 @@ let package = Package(
     ],
     targets: [
         .target(name: "SwiftProtect", dependencies: ["SwiftProtectPlugin"]),
+        .target(name: "SwiftProtectSyntax", dependencies: [
+            .product(name: "SwiftSyntax", package: "swift-syntax"),
+            .product(name: "SwiftParser", package: "swift-syntax"),
+        ]),
         .macro(name: "SwiftProtectPlugin", dependencies: [
+            "SwiftProtectSyntax",
             .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
@@ -39,6 +44,7 @@ let package = Package(
         ),
         .executableTarget(name: "WorkspaceProtector", dependencies: [
             "IndexStore",
+            "SwiftProtectSyntax",
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftParser", package: "swift-syntax"),
         ]),
