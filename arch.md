@@ -4,7 +4,7 @@
 
 The `swift-protect` executable performs the transformation on macOS. It reads Xcode's compiler index through the [IndexStore wrapper](Vendor/IndexStore/README.md). The executable has no dependency on the optional `SwiftProtect` library.
 
-Apps can import `SwiftProtect` to use eight [source annotations](README.md#add-the-optional-swiftprotect-macros). Swift runs `SwiftProtectPlugin` on the build machine. The attached macros add no declarations, and the string macros return their arguments. Only the CLI rewrites the app's source. This keeps an ordinary Xcode build useful for debugging.
+Apps can import `SwiftProtect` to use [source annotations](README.md#add-the-optional-swiftprotect-macros). Swift runs `SwiftProtectPlugin` on the build machine. The attached macros add no declarations, and the string macros return their arguments. Only the CLI rewrites the app's source. This keeps an ordinary Xcode build useful for debugging.
 
 ## Release scope
 
@@ -67,6 +67,8 @@ Custom logging macros need a compatible plug-in in the project. The version 1 co
 `SourceFilenames` works from the pre-edit target inventory. It resolves Xcode references against their groups, moves each physical Swift file once and compares each target's resulting membership with its original set after substitution. Swift entry points using `main.swift` keep their physical filename and receive a `#sourceLocation` alias. The private reports use input paths, so a retained-name report still leads to the original declaration.
 
 ## Runtime strings
+
+`@ProtectDiagnostic` and the CLI share the parameter selection rules in `SwiftProtectSyntax`. The macro checks the declaration during compilation. The CLI checks that the annotation comes from `SwiftProtect`, then uses the compiler's record of each call to identify the selected argument. A method named `read` can therefore protect its first argument without affecting any other method named `read`. The CLI removes the annotation from the protected copy because the parameter it names may be renamed.
 
 `ProtectedStrings` visits each indexed production source once, including shared files. Logging edits take precedence. `LiteralSelector` combines source context, SQL recognition and project rules. `SourceContracts` reads annotations in the source copy. `ArgumentContracts` binds a selected parameter to its compiler identity so unrelated overloads stay independent. It records a decision for each Swift string expression, including inactive branches in those files. The inventory excludes implicit raw values, generated code, resource files and strings that Swift parses as attribute syntax instead of expressions.
 

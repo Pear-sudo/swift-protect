@@ -134,21 +134,44 @@ Two annotations allow more names to change when you know something the compiler 
 
 SQL, supported diagnostic APIs, GRDB migration identifiers and selected standard arguments are protected automatically. Wrap one literal in `#protectString(...)` to hide its fixed text or in `#preserveString(...)` to leave it readable. Interpolated expressions still run normally. Check `strings.json` for the decision at each source location.
 
-To select a parameter in your own API, place a comment above the declaration, including any documentation, attributes and modifiers.
+### Protect messages passed to your own functions
+
+Mark a function or initializer with `@ProtectDiagnostic` to protect the fixed text of messages passed to it. If it takes just one `String` or `String?` parameter, the macro selects it automatically.
 
 ```swift
-// swift-protect: diagnostic message
+import SwiftProtect
+
+@ProtectDiagnostic
 func report(_ message: String) {
     print(message)
 }
 
+report("Could not load the saved document")
+```
+
+If several parameters take strings, specify the name used inside the function. Here the protector hides `"Loading account"` and leaves `"network"` alone.
+
+```swift
+@ProtectDiagnostic("message")
+func report(details message: String, category: String) {
+    print(category, message)
+}
+
+report(details: "Loading account", category: "network")
+```
+
+The compiler checks the parameter name and type. The selected parameter must have a unique argument label or be the first parameter if unlabeled. The CLI protects literals in direct calls that Swift resolves to this overload. The function still receives the original message, so a log can still display it.
+
+Use a CLI from the same release as the library. Older CLIs can ignore new annotations. Projects without the library can use `// swift-protect: diagnostic message` above the declaration instead. For other string arguments, use `// swift-protect: argument` followed by the parameter's local name.
+
+```swift
 // swift-protect: argument key
 func lookup(named key: String) -> String? {
     Bundle.main.path(forResource: key, ofType: "json")
 }
 ```
 
-The annotation uses the parameter's local name. Choose a unique external label or the first unlabeled parameter. The compiler must resolve the call to the annotated declaration. A `diagnostic` selects diagnostic text and an `argument` selects a private string value. Place `// swift-protect: on-demand-directory` in a Swift file to use uncached decryption throughout its directory tree.
+Place comment directives above the declaration's documentation, attributes and modifiers. Use `// swift-protect: on-demand-directory` in a Swift file to decrypt strings on each use throughout its directory tree.
 
 The app can recover protected literals at runtime. Keep credentials out of the app. Obfuscation also cannot guarantee that every spelling or representation of a value disappears from a binary.
 

@@ -83,6 +83,8 @@ enum ProtectorCommand: String, CaseIterable {
             By default protect apps and their dependencies, or all non-test roots if there are no apps.
             Keep names used by saved data or runtime lookups with @PreserveName from
             the optional SwiftProtect library or the preserve list in .swift-protect.json.
+            Use @ProtectDiagnostic on a function or initializer to protect message literals
+            passed by its callers. Use @ProtectDiagnostic("message") to select a parameter.
             """
         case .inspect:
             return "Usage: swift-protect inspect <workspace.xcworkspace|project.xcodeproj> [options]\n" + project
