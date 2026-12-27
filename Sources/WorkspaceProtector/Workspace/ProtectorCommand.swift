@@ -87,6 +87,8 @@ enum ProtectorCommand: String, CaseIterable {
             literals passed by callers. Use @ProtectLiteralArgument("key") to select a parameter.
             Put #protectDirectory(cacheDecryptedStrings: false) in its own Swift file
             to decrypt protected strings on each access in that folder and its subfolders.
+            Mark compatible custom logging macros with @ProtectLogger and @ProtectLogMessage.
+            See the README migration guide for replacements for older comment settings.
             """
         case .inspect:
             return "Usage: swift-protect inspect <workspace.xcworkspace|project.xcodeproj> [options]\n" + project

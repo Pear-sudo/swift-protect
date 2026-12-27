@@ -179,17 +179,6 @@ The compiler checks the parameter name and type. The argument label must be uniq
 
 **Upgrading from 0.3.0** — Update the CLI before replacing `@ProtectDiagnostic` with `@ProtectLiteralArgument`. Older CLIs can silently ignore the new spelling. The updated CLI recognizes both. Check `strings.json` for entries marked `literalArgument`.
 
-Projects without the library can use `// swift-protect: argument` followed by the parameter's local name. The `// swift-protect: diagnostic` directive remains available for diagnostic text.
-
-```swift
-// swift-protect: argument key
-func lookup(named key: String) -> String? {
-    Bundle.main.path(forResource: key, ofType: "json")
-}
-```
-
-Place comment directives above the declaration's documentation, attributes and modifiers.
-
 The app can recover protected literals at runtime. Keep credentials out of the app. Obfuscation also cannot guarantee that every spelling or representation of a value disappears from a binary.
 
 ### Control how long decrypted strings are cached
@@ -208,18 +197,43 @@ This applies to `Migration` and all its subfolders. A subfolder can set `cacheDe
 
 Use one settings file per folder. The name `_protect_<Folder>.swift` is a convention. Choose a unique filename within the target. Only plain imports, comments and one top-level `#protectDirectory` belong in the file because the protector removes it from the protected copy. The macro generates no code in an ordinary build.
 
-When upgrading, remove `// swift-protect: on-demand-directory` and add the file shown above in the same folder. Check the `lifetime` field in `strings.json` for `onDemand` or `cached`.
+Check the `lifetime` field in `strings.json` for `onDemand` or `cached`.
 
 ### Logging and macros
 
-Supported literal arguments to `print`, `debugPrint`, `NSLog`, `os_log` and `Logger` become event IDs. Interpolation expressions, supported formatting directives and OSLog privacy modifiers stay at the call site. Put `// swift-protect: preserve-log` immediately above a standard call whose output must stay readable. Review `logging.json` for nonliteral arguments, explicit output streams and unsupported formats. Runtime values can still appear in logs.
+Supported literal arguments to `print`, `debugPrint`, `NSLog`, `os_log` and `Logger` become event IDs. Interpolation expressions, supported formatting directives and OSLog privacy modifiers stay at the call site. To leave one call readable, wrap it in `#preserveLog(print("Ready"))`. Review `logging.json` for nonliteral arguments, explicit output streams and unsupported formats. Runtime values can still appear in logs.
 
-Projects with custom macros can opt into the [macro conventions](arch.md#protected-diagnostics).
+If your plug-in supports the [protected logging format](arch.md#protected-diagnostics), put `@ProtectLogger` on the macro that creates a logger and `@ProtectLogMessage` on the macro that writes a message. Other macros sharing the message implementation automatically get the same protection. When a shorthand's name differs from its severity, specify the level on that shorthand.
 
-- For a compatible logging plug-in, mark one external macro declaration with `// swift-protect: logger` and another with `// swift-protect: message`. Wrappers sharing their implementations inherit the roles. Use `// swift-protect: level warning` on a shorthand macro.
-- Use `// swift-protect: source-text` for a macro that exposes its argument's source. Projects that already define their own `#protectString` and `#preserveString` can keep using `// swift-protect: string-markers` on one of the two declarations. Both must use the same implementation.
+```swift
+@ProtectLogMessage(level: "warning")
+@freestanding(expression)
+public macro warn(_ message: String) -> Void =
+    #externalMacro(module: "AppMacros", type: "MessageMacro")
+```
+
+The level tells the offline decoder how to label the event. Your plug-in still decides where to write it and which logging method to call.
+
+### Macros that read or generate source
+
+- Put `@PreserveArgumentSource` on a macro that reads its arguments as source text. For example, a macro that displays `total + tax` should still display those names after protection.
 - If your macro writes `TokenSyntax.identifier("Record")` to refer to a type named `Record`, mark that type with `@MacroInput`. The protector changes both names together. Mark every declaration the macro refers to by that name.
 - Use `@MacroInputCases` on an enum when your macro writes the names of its cases. For both annotations the protector must find exactly one plug-in in your project containing matching identifier literals for all the marked names.
+
+### Migration guide
+
+Upgrade the CLI and SwiftProtect library together. The CLI stops at a retired protection comment so an old project cannot silently lose protection. Delete the comment after making the corresponding change.
+
+| Previous setting | Replacement |
+| --- | --- |
+| `argument` or `diagnostic` | Apply `@ProtectLiteralArgument` to the function or initializer. Supply the local parameter name if needed. |
+| `logger` | Apply `@ProtectLogger` to the logger declaration macro. |
+| `message` | Apply `@ProtectLogMessage` to the message macro. |
+| `level` | Apply `@ProtectLogMessage(level: "warning")` using the shorthand's actual level. |
+| `preserve-log` | Wrap the direct call in `#preserveLog(...)`. |
+| `source-text` | Apply `@PreserveArgumentSource` to the macro declaration. |
+| `on-demand-directory` | Put `#protectDirectory(cacheDecryptedStrings: false)` in a [dedicated file](#control-how-long-decrypted-strings-are-cached). |
+| `string-markers` | Import SwiftProtect. If you implement your own marker pair, set `protectedStrings.markerImplementation` in JSON to the shared `Module.Type`. |
 
 ## Optional settings
 
