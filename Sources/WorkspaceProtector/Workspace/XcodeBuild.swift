@@ -51,11 +51,10 @@ struct WorkspaceBuild {
         let options = project.discovery
         let layout = try WorkspaceLayout.read(root: project.root, workspace: project.policy.workspace,
                                               additionalInputs: options.additionalInputs ?? [])
-        let inputs = layout.sources.inputs.sorted()
-        let selected = inputs.map { project.root.appendingPathComponent($0) }
+        let selected = layout.sources.inputs.map { project.root.appendingPathComponent($0) }
         let directory = try output.reserve(outside: selected)
         let cache = try WorkspaceCache.acquire(for: project, beside: directory, outside: selected)
-        let stage = try StagedRelease.create(from: project.root, inputs: inputs, source: cache.original, output: directory)
+        let stage = try StagedRelease.create(from: layout, source: cache.original, output: directory)
         let workspace = XcodeWorkspace(stage: stage, policy: project.policy, cache: cache)
         let report = try WorkspaceDiscovery.discover(layout, workspace: workspace, options: options)
 

@@ -11,7 +11,7 @@ struct StagedRelease {
     }
 
     func excludingSkippedTargets(in report: WorkspaceDiscovery) -> Self {
-        let excluded = report.excludedTargetSources
+        let excluded = report.excludedTargetSources.union(report.buildDependencyFiles)
         let included = swiftFiles.filter { !excluded.contains(relativePath($0)) }
         let stage = Self(output: output, source: source, swiftFiles: included)
         return stage
@@ -29,13 +29,22 @@ struct StagedRelease {
         return result
     }
 
-    static func create(from root: URL, inputs: [String], source: URL, output: URL) throws -> Self {
+    static func create(from layout: WorkspaceLayout, source: URL, output: URL) throws -> Self {
         let fm = FileManager.default
         var files: [URL] = []
-        for relativePath in inputs {
+        for relativePath in layout.sources.inputs.sorted() {
             let destination = source.appendingPathComponent(relativePath)
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try copyEntry(from: root.appendingPathComponent(relativePath), to: destination, swiftFiles: &files)
+            let original = layout.sources.root.appendingPathComponent(relativePath)
+            try copyEntry(from: original, to: destination, swiftFiles: &files)
+        }
+        for path in layout.packages.flatMap(\.placeholderSources) {
+            let file = source.appendingPathComponent(path)
+            guard file.isInside(source) else { throw Failure("Invalid package placeholder: \(path)") }
+            let folder = file.deletingLastPathComponent()
+            let directory = file.pathExtension == "c" ? folder.appendingPathComponent("include") : folder
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data().write(to: file, options: .withoutOverwriting)
         }
         let stage = Self(output: output, source: source, swiftFiles: files.sorted { $0.path < $1.path })
         return stage

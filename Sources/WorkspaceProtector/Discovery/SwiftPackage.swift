@@ -12,6 +12,7 @@ struct SwiftPackage {
         let sources: [String]?
         let targetDependencies: [String]?
         let productDependencies: [String]?
+        let productMemberships: [String]?
     }
 
     struct Product: Decodable {
@@ -26,9 +27,20 @@ struct SwiftPackage {
     }
 
     private struct Description: Decodable {
+        let name: String
         let dependencies: [Dependency]
         let targets: [Target]
         let products: [Product]
+
+        /// The checkout directory can have any name. Require the package's
+        /// library, compiler plug-in and executable together before excluding it.
+        var isProtector: Bool {
+            name == "WorkspaceProtector"
+                && products.contains { $0.name == "swift-protect" && $0.type.keys.contains("executable") }
+                && products.contains { $0.name == "SwiftProtect" && $0.targets == ["SwiftProtect"] && $0.type.keys.contains("library") }
+                && targets.contains { $0.name == "SwiftProtectPlugin" && $0.type == "macro"
+                    && $0.productMemberships?.contains("SwiftProtect") == true }
+        }
     }
 
     let manifest: String
@@ -36,32 +48,56 @@ struct SwiftPackage {
     let targets: [Target]
     let products: [Product]
     let files: [String: Set<String>]
+    let isBuildDependency: Bool
+    let placeholderSources: [String]
 
     static func collect(_ directory: URL, into sources: inout WorkspaceSources) throws -> Self {
         let description = try describe(directory)
         let manifest = try sources.relativePath(directory.appendingPathComponent("Package.swift"))
-        let variants = try collectMetadata(in: directory, into: &sources)
+        let isProtector = description.isProtector
+        let variants = isProtector ? [] : try collectMetadata(in: directory, into: &sources)
         for dependency in description.dependencies where dependency.type == "fileSystem" {
             guard let path = dependency.path else { throw Failure("Missing local package path in \(manifest).") }
             try sources.includePackage(URL(fileURLWithPath: path))
         }
 
         var files: [String: Set<String>] = [:]
+        var targets: [Target] = []
+        var placeholders: [String] = []
         for target in description.targets {
             let folder = directory.appendingPathComponent(target.path).standardized
+            if isProtector && target.productMemberships?.contains("SwiftProtect") != true {
+                let path = try sources.relativePath(folder)
+                let placeholder = try placeholderSource(for: target, in: path)
+                placeholders.append(placeholder)
+                continue
+            }
             guard target.moduleType == "SwiftTarget", let names = target.sources else {
                 throw Failure("Cannot determine Swift protection for \(manifest) target \(target.name) (\(target.moduleType)).")
             }
-            if folder.path != directory.path { try sources.include(folder) }
+            targets.append(target)
+            let individualFiles = isProtector || folder.path == directory.path
+            if !individualFiles { try sources.include(folder) }
             for name in names where name.hasSuffix(".swift") {
                 let file = folder.appendingPathComponent(name)
-                if folder.path == directory.path { try sources.include(file) }
+                if individualFiles { try sources.include(file) }
                 files[target.name, default: []].insert(try sources.relativePath(file))
             }
         }
-        let package = Self(manifest: manifest, manifestFiles: variants.union([manifest]), targets: description.targets,
-                           products: description.products, files: files)
+        let products = isProtector ? description.products.filter { $0.name == "SwiftProtect" } : description.products
+        let package = Self(manifest: manifest, manifestFiles: variants.union([manifest]), targets: targets,
+                           products: products, files: files, isBuildDependency: isProtector, placeholderSources: placeholders)
         return package
+    }
+
+    /// SwiftPM validates the paths of all targets in Package.swift, including
+    /// those used only by the CLI. Satisfy that check without copying their sources.
+    private static func placeholderSource(for target: Target, in directory: String) throws -> String {
+        switch target.moduleType {
+        case "SwiftTarget": return directory + "/Unused.swift"
+        case "ClangTarget": return directory + "/Unused.c"
+        default: throw Failure("Unsupported build dependency target \(target.name) (\(target.moduleType)).")
+        }
     }
 
     private static func describe(_ directory: URL) throws -> Description {

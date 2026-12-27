@@ -3,7 +3,7 @@ import Foundation
 /// Edges refer to module names after Xcode and SwiftPM resolve target
 /// identities. A module must identify exactly one owned build target.
 struct DiscoveredTarget: Encodable {
-    enum Role: String, Encodable { case protected, referenceClient, excludedTest, excludedUnrelated }
+    enum Role: String, Encodable { case protected, buildDependency, referenceClient, excludedTest, excludedUnrelated }
 
     let container: String
     let name: String
@@ -113,7 +113,7 @@ struct TargetGraph {
 
     private func packageTarget(_ target: SwiftPackage.Target, in package: SwiftPackage,
                                packages: [String: [String]], schemes: Set<String>) throws -> DiscoveredTarget {
-        let role: DiscoveredTarget.Role = target.type == "test" ? .excludedTest : .protected
+        let role: DiscoveredTarget.Role = package.isBuildDependency ? .buildDependency : (target.type == "test" ? .excludedTest : .protected)
         let names = target.targetDependencies ?? []
         let local = package.targets.filter { names.contains($0.name) }
         guard local.count == names.count else { throw Failure("Incomplete package dependencies for \(target.name).") }

@@ -19,7 +19,8 @@ extension WorkspaceDiscovery {
                 continue
             }
             let file = String(provider.path.dropFirst(prefix.count))
-            guard let target = owned[provider.module], target.role == .protected || target.role == .referenceClient else {
+            guard let target = owned[provider.module],
+                  target.role == .protected || target.role == .referenceClient || target.role == .buildDependency else {
                 throw Failure("Unexpected module \(provider.module) compiled staged source \(file).")
             }
             indexed[provider.module, default: []].insert(file)

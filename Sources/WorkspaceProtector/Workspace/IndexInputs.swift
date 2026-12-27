@@ -15,6 +15,12 @@ struct IndexInputs: Codable {
         hash.update(data: try Command.run("--find", ["swiftc"], capture: true))
         hash.update(data: Data((build.policy.packageCache ?? build.cache.packages).path.utf8))
         try hashSettings(in: build.stage.source, into: &hash)
+        // Changing a macro implementation can change the index of any caller
+        // even when none of the application's own source files changed.
+        for path in build.discovery.buildDependencyFiles.sorted() {
+            let file = build.stage.source.appendingPathComponent(path)
+            hash.update(data: Data(SHA256.hash(data: try Data(contentsOf: file))))
+        }
 
         var digests: [String: Data] = [:]
         for path in build.discovery.productionSources {

@@ -75,6 +75,7 @@ struct WorkspaceDiscovery: Encodable {
 
         func visit(_ module: String) throws {
             if required.contains(module) { return }
+            if groups[module]?.first?.role == .buildDependency { return }
             guard visiting.insert(module).inserted else { throw Failure("Cyclic target dependency at \(module).") }
             guard let target = groups[module]?.first, target.role == .protected else {
                 throw Failure("Protected targets depend on unprotected module \(module).")
@@ -150,13 +151,18 @@ struct WorkspaceDiscovery: Encodable {
     private static func excludedFiles(_ targets: [DiscoveredTarget], stage: StagedRelease, policy: ReleasePolicy,
                                       manifests: Set<String>) throws -> [String] {
         let files = Set(stage.swiftFiles.map(stage.relativePath))
-        let compiled = Set(targets.filter { $0.role == .protected }.flatMap(\.sources))
-        let skipped = Set(targets.filter { $0.role != .protected }.flatMap(\.sources))
+        let dependencies = Set(targets.filter { $0.role == .buildDependency }.flatMap(\.sources))
+        let protected = Set(targets.filter { $0.role == .protected }.flatMap(\.sources))
+        if let conflict = dependencies.intersection(protected).sorted().first {
+            throw Failure("A protected target also compiles a build dependency source: \(conflict)")
+        }
+        let compiled = protected.union(dependencies)
+        let skipped = Set(targets.flatMap(\.sources)).subtracting(compiled)
         let selected = try stage.nonProductFiles(in: policy.nonProductDirectories ?? [])
         if let conflict = selected.intersection(compiled).sorted().first {
             throw Failure("Non-product directory contains a target input: \(conflict)")
         }
-        let excluded = skipped.subtracting(compiled).union(selected)
+        let excluded = skipped.union(selected)
         let unclassified = files.subtracting(compiled).subtracting(excluded).subtracting(manifests)
         guard unclassified.isEmpty else {
             throw Failure("Unclassified Swift source \(unclassified.sorted()[0]). Check target membership or nonProductDirectories.")
@@ -167,6 +173,14 @@ struct WorkspaceDiscovery: Encodable {
     var productionSources: Set<String> {
         let sources = Set(targets.filter { $0.role == .protected }.flatMap(\.sources))
         return sources
+    }
+
+    /// Build dependencies stay in the release at their original paths.
+    /// Their declarations, annotations and filenames are never rewrite inputs.
+    var buildDependencyFiles: Set<String> {
+        let dependencies = targets.filter { $0.role == .buildDependency }
+        let files = Set(dependencies.flatMap(\.sources)).union(dependencies.map(\.container))
+        return files
     }
 
     var excludedTargetSources: Set<String> {
