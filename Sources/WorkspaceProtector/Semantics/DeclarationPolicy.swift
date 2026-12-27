@@ -17,7 +17,8 @@ enum DeclarationPolicy {
         var ancestor = token.parent?.parent
         while let scope = ancestor {
             if scope.isProtocol((any DeclGroupSyntax).self) || scope.is(TypeAliasDeclSyntax.self) { return nil }
-            if scope.is(FunctionDeclSyntax.self) || scope.is(InitializerDeclSyntax.self) || scope.is(SubscriptDeclSyntax.self)
+            if scope.is(FunctionDeclSyntax.self) || scope.is(MacroDeclSyntax.self)
+                || scope.is(InitializerDeclSyntax.self) || scope.is(SubscriptDeclSyntax.self)
                 || scope.is(AccessorDeclSyntax.self) || scope.is(ClosureExprSyntax.self) { return scope }
             ancestor = scope.parent
         }

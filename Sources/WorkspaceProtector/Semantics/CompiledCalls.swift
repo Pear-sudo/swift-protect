@@ -17,6 +17,11 @@ enum ArgumentCallee {
         } else if let attribute = owner?.as(AttributeSyntax.self) {
             name = attribute.attributeName.lastToken(viewMode: .sourceAccurate)
         } else if let expansion = owner?.asProtocol((any FreestandingMacroExpansionSyntax).self) {
+            // In a macro declaration, #externalMacro names the plug-in.
+            // Its argument labels cannot refer to stored properties.
+            if let definition = owner?.as(MacroExpansionExprSyntax.self),
+               definition.parent?.parent?.is(MacroDeclSyntax.self) == true,
+               MacroImplementation.pluginModule(of: definition) != nil { return .otherSyntax }
             name = expansion.macroName
         } else if let reference = owner?.as(DeclReferenceExprSyntax.self) {
             name = reference.baseName
