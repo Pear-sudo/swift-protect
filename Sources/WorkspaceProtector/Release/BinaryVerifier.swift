@@ -20,11 +20,8 @@ struct BinaryVerifier {
         guard machO.contains(magic) else { throw Failure("Expected a linked Mach-O binary at \(path)") }
 
         let symbols = try Command.run("nm", ["-aj", binary.path], capture: true)
-        let symbolFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: symbolFile) }
-        try symbols.write(to: symbolFile, options: .withoutOverwriting)
-        let demangled = try Command.run("swift-demangle", ["--compact"], input: symbolFile, capture: true)
-        let words = String(decoding: demangled, as: UTF8.self).split { !$0.isLetter && !$0.isNumber && $0 != "_" }
+        let demangled = try SwiftSymbols.demangle(symbols)
+        let words = demangled.split { !$0.isLetter && !$0.isNumber && $0 != "_" }
         let rawMatches = names.filter { bytes.range(of: Data($0.utf8)) != nil }.sorted()
         return ProductInspection(product: path, byteCount: bytes.count, rawMatches: rawMatches,
                                  symbolMatches: names.intersection(words.map(String.init)).sorted())
@@ -60,7 +57,7 @@ struct LinkedIdentityInspection: Encodable {
     }
 
     static func linkagePrefix(for entry: RenameEntry) -> String? {
-        if entry.usr.hasPrefix("s:") { return "$s" + entry.usr.dropFirst(2) }
+        if let name = SwiftSymbols.linkageName(for: entry.usr) { return name }
 
         // A top-level Swift class visible to Objective-C is indexed under a
         // Clang USR. Its class symbol encodes the module and type separately.
