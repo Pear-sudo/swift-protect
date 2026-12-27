@@ -10,19 +10,19 @@ struct ProtectedStrings {
     private(set) var audit = StringAudit()
     private(set) var sources: AuditSources?
 
-    init(policy: StringPolicy?, directories: DirectoryProtection, sourceTextMacros: Set<String>, sources: AuditSources? = nil) {
+    init(policy: StringPolicy?, directories: DirectoryProtection, sources: AuditSources? = nil) {
         let inventoryOnly = StringPolicy(sql: false, diagnostics: false, arguments: nil, diagnosticLabels: nil,
                                          diagnosticFunctions: nil, migrationFunctions: nil,
                                          onDemandDirectories: nil, markerImplementation: nil)
-        selector = LiteralSelector(policy: policy ?? inventoryOnly, sourceTextMacros: sourceTextMacros)
+        selector = LiteralSelector(policy: policy ?? inventoryOnly)
         self.directories = directories
         self.sources = sources
     }
 
-    mutating func collect(in stage: StagedRelease, catalog: SourceCatalog, evidence: SemanticEvidence, contracts: SourceContracts,
+    mutating func collect(in stage: StagedRelease, catalog: SourceCatalog, evidence: SemanticEvidence,
                           edits: inout [String: LiteralEdits]) throws {
         let markers = try selector.policy.markers(in: catalog, using: evidence)
-        let arguments = try ArgumentContracts.bind(contracts, using: evidence, edits: &edits)
+        let arguments = try ArgumentContracts.bind(using: evidence)
         for file in stage.swiftFiles {
             let indexedPath = file.canonical.path
             guard evidence.modulesByPath[indexedPath]?.isEmpty == false else { continue }
@@ -31,13 +31,14 @@ struct ProtectedStrings {
             guard !tree.hasError else { throw Failure("Cannot inspect string literals in \(path).") }
 
             var changes = edits[indexedPath, default: LiteralEdits()]
-            try collect(in: tree, path: path, indexedPath: indexedPath, arguments: arguments, markers: markers, changes: &changes)
+            try collect(in: tree, path: path, indexedPath: indexedPath, arguments: arguments,
+                        contracts: evidence.contracts, markers: markers, changes: &changes)
             if !changes.replacements.isEmpty { edits[indexedPath] = changes }
         }
     }
 
     private mutating func collect(in tree: SourceFileSyntax, path: String, indexedPath: String,
-                                  arguments: ArgumentContracts, markers: [SourceSite: StringPolicy.Marker],
+                                  arguments: ArgumentContracts, contracts: SourceContracts, markers: [SourceSite: StringPolicy.Marker],
                                   changes: inout LiteralEdits) throws {
         let locations = SourceLocationConverter(fileName: path, tree: tree)
         let logOffsets = Set(changes.replacements.map(\.range.lowerBound))
@@ -61,10 +62,12 @@ struct ProtectedStrings {
             let offset = literal.positionAfterSkippingLeadingTrivia
             let start = locations.location(for: offset)
             let site = SourceSite(file: path, line: start.line, column: start.column)
+            let indexedSite = SourceSite(file: indexedPath, line: start.line, column: start.column)
             let template = LiteralTemplate(literal: literal)
             let parts = try template.parts()
             let selection = try logOffsets.contains(offset.utf8Offset) ? .protectedLogging :
-                selector.select(literal, parts: parts, site: site, marker: markedLiterals[literal.id], sqlTemplates: sqlTemplates,
+                selector.select(literal, parts: parts, site: site, marker: markedLiterals[literal.id],
+                                captured: contracts.preservesSource(at: indexedSite), sqlTemplates: sqlTemplates,
                                 contract: arguments.selection(for: literal, file: indexedPath, locations: locations))
             audit.record(selection, at: site, parts: parts, lifetime: storage.lifetime)
             sources?.recordLiteral(literal, at: site, parts: parts, selection: selection)

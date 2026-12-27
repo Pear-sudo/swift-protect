@@ -9,7 +9,7 @@ struct StringPolicy: Decodable {
     let diagnosticFunctions: Set<String>?
     let migrationFunctions: Set<String>?
     let onDemandDirectories: Set<String>?
-    var markerImplementation: String?
+    let markerImplementation: String?
 
     func validate() throws {
         try ReleasePolicy.validatePaths(Array(onDemandDirectories ?? []))
@@ -73,14 +73,13 @@ enum LiteralSelection: String, Encodable {
 /// or the way a database library binds interpolated values.
 struct LiteralSelector {
     let policy: StringPolicy
-    let sourceTextMacros: Set<String>
 
     func select(_ literal: StringLiteralExprSyntax, parts: [String], site: SourceSite, marker: StringPolicy.Marker?,
-                sqlTemplates: Set<SyntaxIdentifier>, contract: LiteralSelection?) throws -> LiteralSelection {
+                captured: Bool, sqlTemplates: Set<SyntaxIdentifier>, contract: LiteralSelection?) throws -> LiteralSelection {
         let argument = literal.parent?.as(LabeledExprSyntax.self)
         let macro = argument?.parent?.parent?.as(MacroExpansionExprSyntax.self)
         if marker == .preserveString { return .explicitPreservation }
-        if let restriction = restriction(on: literal) {
+        if let restriction = captured ? LiteralSelection.macroInput : restriction(on: literal) {
             if marker == .protectString {
                 throw Failure("Cannot protect a \(restriction.rawValue) string at \(site.file):\(site.line).")
             }
@@ -105,8 +104,6 @@ struct LiteralSelector {
                 node.is(MacroDeclSyntax.self) || node.is(FunctionParameterSyntax.self) {
                 return .compileTime
             }
-            if let macro = node.as(MacroExpansionExprSyntax.self),
-               sourceTextMacros.contains(macro.macroName.text) { return .macroInput }
             if let function = node.as(FunctionDeclSyntax.self) {
                 let attributes = function.attributes.compactMap { $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription }
                 if attributes.contains("inlinable") || attributes.contains("_alwaysEmitIntoClient") { return .compileTime }

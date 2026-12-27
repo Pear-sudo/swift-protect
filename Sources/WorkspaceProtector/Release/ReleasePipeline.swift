@@ -53,12 +53,16 @@ enum ReleasePipeline {
         let directories = try DirectoryProtection.resolve(in: build, catalog: catalog, using: evidence)
         let (plan, sources) = try planRenames(build, catalog: catalog, evidence: evidence, seed: namingSeed)
         let ids = DiagnosticIDs(seed: namingSeed)
-        var logging = ProtectedLogging(ids: ids, policy: policy.protectedLogging)
-        try logging.collect(in: stage, identifiers: catalog.macroIdentifiers, evidence: evidence, contracts: build.contracts)
+        let loggingPolicy = try evidence.contracts.loggingPolicy(configured: policy.protectedLogging)
+        var logging = ProtectedLogging(ids: ids, policy: loggingPolicy)
+        try logging.collect(in: stage, identifiers: catalog.macroIdentifiers, evidence: evidence)
         try writeJSON(logging.report, to: stage.output.appendingPathComponent("logging.json"))
         let pending = logging.report.unprotected.count
         if pending > 0 { print("Unchanged logging arguments (\(pending)). See logging.json.") }
-        var edits = logging.edits
+        var edits = evidence.contracts.markerEdits
+        for (path, changes) in logging.edits {
+            edits[path, default: LiteralEdits()].replacements += changes.replacements
+        }
         let strings = try protectStrings(build, directories: directories, catalog: catalog, evidence: evidence,
                                          sources: sources, edits: &edits)
         var inventory = strings?.sources
@@ -102,9 +106,8 @@ enum ReleasePipeline {
                                        edits: inout [String: LiteralEdits]) throws -> ProtectedStrings? {
         let policy = build.policy
         guard policy.protectedStrings != nil || sources != nil else { return nil }
-        var strings = ProtectedStrings(policy: policy.protectedStrings, directories: directories,
-                                       sourceTextMacros: policy.sourceTextMacros ?? [], sources: sources)
-        try strings.collect(in: build.stage, catalog: catalog, evidence: evidence, contracts: build.contracts, edits: &edits)
+        var strings = ProtectedStrings(policy: policy.protectedStrings, directories: directories, sources: sources)
+        try strings.collect(in: build.stage, catalog: catalog, evidence: evidence, edits: &edits)
         guard policy.protectedStrings != nil else { return strings }
         let audit = strings.audit
         try writeJSON(audit, to: build.stage.output.appendingPathComponent("strings.json"))
@@ -124,7 +127,7 @@ enum ReleasePipeline {
         if strings?.products.contains(where: { !$0.remainingProtectedText.isEmpty }) == true {
             throw Failure("Protected string text found in rebuilt products. See strings.json.")
         }
-        if build.policy.protectedLogging != nil || build.policy.concealSourceFilenames == true {
+        if rewrite.diagnostics?.events.isEmpty == false || build.policy.concealSourceFilenames == true {
             try verifyDiagnostics(build, products: products)
         }
         try verifyIdentities(build, plan: rewrite.names, products: products)

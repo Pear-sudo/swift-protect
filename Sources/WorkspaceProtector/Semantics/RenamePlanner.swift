@@ -206,6 +206,7 @@ struct RenamePlanner {
         for function in renamedDeclarations {
             let fields = evidence.tupleLabels[function.definition, default: []].sorted { $0.name < $1.name }
             for label in fields where !fixedLabels.contains(label.name) {
+                guard !label.returns.contains(where: evidence.contracts.preservesSource) else { continue }
                 let identity = "\(function.usr)#tuple-result:\(label.name)"
                 let name = tupleNames[label.name] ?? Self.allocateName(usr: identity, seed: seed, reserved: &reserved, affixes: [])
                 tupleNames[label.name] = name
@@ -245,7 +246,7 @@ struct RenamePlanner {
             let label = argument.label
             guard source.canEdit(label.definition, spelling: label.name),
                   argument.uses.allSatisfy({ site in
-                      guard source.canEdit(site, spelling: label.name) else { return false }
+                      guard source.canEdit(site, spelling: label.name), !evidence.contracts.preservesSource(at: site) else { return false }
                       if evidence.bindings[site] == nil { return true }
                       guard let fieldName = plan.edits[site] else { return false }
                       return fieldName == plan.edits[label.definition]
@@ -376,7 +377,7 @@ struct RenamePlanner {
         if member.kind == "macro" && preserve.contains("#" + name) { return NameRetention("macro reads its invocation name") }
         if preserve.contains(name) || isLanguageHook(member) { return NameRetention("preserved name") }
         if !localBinding && source.runtimeNames.contains(name) { return NameRetention("resource, macro or literal name") }
-        if !(evidence.sites[member.usr] ?? []).isDisjoint(with: source.sourceTextSites) { return NameRetention("macro returns source text") }
+        if evidence.sites[member.usr]?.contains(where: evidence.contracts.preservesSource) == true { return NameRetention("macro returns source text") }
         let references = unresolved.references(to: member)
         if !references.isEmpty { return NameRetention("unresolved source reference", references: references) }
         if member.kind.contains("Property"), source.strictCandidates != nil || source.possibleGeneratedStorage.contains(member.definition) {

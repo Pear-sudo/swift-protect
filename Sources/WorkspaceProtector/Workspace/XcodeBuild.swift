@@ -41,7 +41,6 @@ enum BuildSigning {
 struct WorkspaceBuild {
     let cache: WorkspaceCache
     let policy: ReleasePolicy
-    let contracts: SourceContracts
     let discovery: WorkspaceDiscovery
     let stage: StagedRelease
     var plan: BuildPlan { discovery.plan }
@@ -59,9 +58,7 @@ struct WorkspaceBuild {
         let report = try WorkspaceDiscovery.discover(layout, workspace: workspace, options: options)
 
         let production = stage.sourcesForProtection(in: report)
-        let contracts = try SourceContracts.read(in: production, productionSources: report.productionSources)
-        let policy = try contracts.applying(to: project.policy)
-        let build = Self(cache: cache, policy: policy, contracts: contracts, discovery: report, stage: production)
+        let build = Self(cache: cache, policy: project.policy, discovery: report, stage: production)
         return build
     }
 

@@ -79,6 +79,7 @@ struct ProjectOverrides: Decodable {
         let diagnosticFunctions: Set<String>?
         let migrationFunctions: Set<String>?
         let onDemandDirectories: Set<String>?
+        let markerImplementation: String?
     }
 
     static func read(_ file: URL) throws -> Self {
@@ -90,7 +91,8 @@ struct ProjectOverrides: Decodable {
         try check(keys, allowed: ["additionalInputs", "nonProductDirectories", "schemeOverrides", "preserve",
                                   "protectedStrings", "protectedLogging", "semanticAudit", "sourceTextMacros", "macroGeneratedNames"])
         if let strings = keys["protectedStrings"] as? [String: Any] {
-            try check(strings, allowed: ["arguments", "diagnosticLabels", "diagnosticFunctions", "migrationFunctions", "onDemandDirectories"])
+            try check(strings, allowed: ["arguments", "diagnosticLabels", "diagnosticFunctions", "migrationFunctions",
+                                         "onDemandDirectories", "markerImplementation"])
         }
         if let logging = keys["protectedLogging"] as? [String: Any] {
             try check(logging, allowed: ["loggerImplementation", "messageImplementation", "levelAliases", "disallowedCalls"])
@@ -109,7 +111,8 @@ struct ProjectOverrides: Decodable {
                                    diagnosticLabels: protectedStrings?.diagnosticLabels,
                                    diagnosticFunctions: protectedStrings?.diagnosticFunctions,
                                    migrationFunctions: protectedStrings?.migrationFunctions,
-                                   onDemandDirectories: protectedStrings?.onDemandDirectories, markerImplementation: nil)
+                                   onDemandDirectories: protectedStrings?.onDemandDirectories,
+                                   markerImplementation: protectedStrings?.markerImplementation)
         let policy = ReleasePolicy(workspace: workspace, nonProductDirectories: nonProductDirectories,
                                    binaryCheck: .linkedIdentities, literalNames: .annotatedContracts,
                                    sourceTextMacros: sourceTextMacros,

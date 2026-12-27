@@ -16,8 +16,7 @@ struct ProtectedLogging {
         self.policy = policy
     }
 
-    mutating func collect(in stage: StagedRelease, identifiers: MacroIdentifiers, evidence: SemanticEvidence,
-                          contracts: SourceContracts) throws {
+    mutating func collect(in stage: StagedRelease, identifiers: MacroIdentifiers, evidence: SemanticEvidence) throws {
         let roles = try policy?.roles(in: identifiers, evidence: evidence) ?? [:]
         for file in stage.swiftFiles {
             let indexedPath = file.canonical.path
@@ -28,15 +27,15 @@ struct ProtectedLogging {
             guard !tree.hasError else { throw Failure("Cannot inspect logging in \(path).") }
             let locations = SourceLocationConverter(fileName: path, tree: tree)
             for token in tree.tokens(viewMode: .sourceAccurate) {
+                guard token.tokenKind == .leftParen || token.tokenKind == .pound else { continue }
+                let position = locations.location(for: token.positionAfterSkippingLeadingTrivia)
+                let indexed = SourceSite(file: indexedPath, line: position.line, column: position.column)
+                guard !evidence.contracts.preservesSource(at: indexed) else { continue }
                 if token.tokenKind == .leftParen, let call = token.parent?.as(FunctionCallExprSyntax.self) {
                     try policy?.checkCall(call, in: path)
-                    if !contracts.preservedLogs.isEmpty {
-                        let start = locations.location(for: token.positionAfterSkippingLeadingTrivia)
-                        let site = SourceSite(file: path, line: start.line, column: start.column)
-                        if contracts.preservedLogs.contains(site) {
-                            report.preservedCalls += 1
-                            continue
-                        }
+                    if try preservesLog(call, file: indexedPath, locations: locations, evidence: evidence) {
+                        report.preservedCalls += 1
+                        continue
                     }
                     let changes = try directEdits(call, file: indexedPath, locations: locations, calls: evidence.calls)
                     if !changes.isEmpty { edits[indexedPath, default: LiteralEdits()].replacements += changes }
@@ -45,7 +44,6 @@ struct ProtectedLogging {
                       let macro = token.parent?.asProtocol((any FreestandingMacroExpansionSyntax).self),
                       let role = roles[macro.macroName.text] else { continue }
 
-                let position = locations.location(for: token.positionAfterSkippingLeadingTrivia)
                 let site = SourceSite(file: path, line: position.line, column: position.column)
                 let changes: [SourceEdit]
                 switch role {
@@ -58,6 +56,16 @@ struct ProtectedLogging {
         if policy != nil && (report.macroEvents == 0 || mapping.categories.isEmpty) {
             throw Failure("Protected logging is enabled but no logger or message calls were found.")
         }
+    }
+
+    private func preservesLog(_ call: FunctionCallExprSyntax, file: String, locations: SourceLocationConverter,
+                              evidence: SemanticEvidence) throws -> Bool {
+        guard let wrapper = call.parent?.parent?.parent?.as(MacroExpansionExprSyntax.self),
+              wrapper.macroName.text == "preserveLog" else { return false }
+        let position = locations.location(for: wrapper.macroName.positionAfterSkippingLeadingTrivia)
+        let site = SourceSite(file: file, line: position.line, column: position.column)
+        let preserved = try evidence.isSwiftProtectMarker(at: site)
+        return preserved
     }
 
     private mutating func loggerEdits(_ arguments: LabeledExprListSyntax, file: URL) throws -> [SourceEdit] {

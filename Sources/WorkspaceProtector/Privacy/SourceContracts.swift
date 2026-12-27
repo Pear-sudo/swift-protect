@@ -1,145 +1,154 @@
-import Foundation
-import SwiftParser
 import SwiftProtectSyntax
 import SwiftSyntax
 
-/// Local annotations describe contracts Xcode cannot infer. A parameter belongs
-/// to one declaration, even if several libraries export the same function name.
-struct SourceContracts {
-    private var logger: String?
-    private var message: String?
-    private var levels: [String: String] = [:]
-    private var marker: String?
-    private var sourceText: Set<String> = []
-    private(set) var preservedLogs: Set<SourceSite> = []
-    private var arguments: [SourceSite: [String: LiteralSelection]] = [:]
-    // Projects pinned to SwiftProtect 0.3 still use the original spelling.
-    private static let argumentMarkerNames = ["ProtectLiteralArgument", "ProtectDiagnostic"]
-    private var argumentMarkers: [SourceSite: (attribute: AttributeSyntax, locations: SourceLocationConverter)] = [:]
+/// The compiler must identify an annotation as part of SwiftProtect before
+/// it can change a release. A re-export keeps that identity.
+struct SourceAnnotations {
+    private struct Annotation {
+        let site: SourceSite
+        let attribute: AttributeSyntax
+        let locations: SourceLocationConverter
+    }
 
-    static func read(in stage: StagedRelease, productionSources: Set<String>) throws -> Self {
-        var contracts = Self()
-        for path in productionSources.sorted() {
-            let file = stage.source.appendingPathComponent(path)
-            let source = try String(contentsOf: file, encoding: .utf8)
-            guard source.contains("// swift-protect:") || argumentMarkerNames.contains(where: source.contains) else { continue }
-            let tree = Parser.parse(source: source)
-            let locations = SourceLocationConverter(fileName: path, tree: tree)
-            for token in tree.tokens(viewMode: .sourceAccurate) {
-                if token.tokenKind == .atSign, let attribute = token.parent?.as(AttributeSyntax.self),
-                   let name = attribute.attributeName.lastToken(viewMode: .sourceAccurate), argumentMarkerNames.contains(name.text) {
-                    let site = Self.site(of: name, file: file.canonical.path, locations: locations)
-                    contracts.argumentMarkers[site] = (attribute, locations)
+    private var attributes: [Annotation] = []
+    private var invocations: [String: [SourceSite: SourceExtent]] = [:]
+    private let configuredSourceMacros: Set<String>
+
+    init(sourceTextMacros: Set<String>) {
+        configuredSourceMacros = sourceTextMacros
+    }
+
+    /// Refuse an older project's settings instead of silently dropping its protection.
+    static func rejectRetiredDirectives(in tree: SourceFileSyntax, locations: SourceLocationConverter) throws {
+        for token in tree.tokens(viewMode: .sourceAccurate) {
+            var position = token.position
+            for piece in token.leadingTrivia {
+                defer { position += piece.sourceLength }
+                guard case .lineComment(let text) = piece, text.hasPrefix("// swift-protect:") else { continue }
+                let location = locations.location(for: position)
+                throw Failure("\(location.file):\(location.line): Replace the retired protection comment with a SwiftProtect macro. See the README migration guide.")
+            }
+        }
+    }
+
+    mutating func collect(_ token: TokenSyntax, file: String, locations: SourceLocationConverter) {
+        if let attribute = token.parent?.as(AttributeSyntax.self),
+           let name = attribute.attributeName.lastToken(viewMode: .sourceAccurate),
+           Self.isContract(name.text) {
+            let site = Self.site(of: name, file: file, locations: locations)
+            attributes.append(Annotation(site: site, attribute: attribute, locations: locations))
+        } else if let macro = token.parent?.asProtocol((any FreestandingMacroExpansionSyntax).self),
+                  !macro.arguments.isEmpty {
+            let site = Self.site(of: macro.macroName, file: file, locations: locations)
+            invocations[macro.macroName.text, default: [:]][site] = SourceExtent(macro.arguments, locations: locations)
+        }
+    }
+
+    func resolve(using evidence: SemanticEvidence, identifiers: MacroIdentifiers) throws -> SourceContracts {
+        var contracts = SourceContracts()
+        for annotation in attributes {
+            let site = annotation.site
+            guard evidence.modulesByPath[site.file]?.isEmpty == false,
+                  try evidence.isSwiftProtectMarker(at: site) else { continue }
+            do {
+                try resolve(annotation, identifiers: identifiers, into: &contracts)
+            } catch {
+                throw Failure("\(site.file):\(site.line): \(error)")
+            }
+        }
+        for name in configuredSourceMacros.union(contracts.sourceDeclarations.keys) {
+            let marked = contracts.sourceDeclarations[name, default: []]
+            for (site, arguments) in invocations[name] ?? [:] {
+                // Inactive branches lack compiler bindings. Preserve the text
+                // there too, unless Swift establishes a different overload.
+                if !configuredSourceMacros.contains(name), let identities = evidence.bindings[site],
+                   identities.compactMap({ evidence.declarations[$0]?.definition }).allSatisfy({ !marked.contains($0) }) {
+                    continue
                 }
-                for piece in token.leadingTrivia {
-                    guard case .lineComment(let text) = piece, text.hasPrefix("// swift-protect:") else { continue }
-                    let words = text.dropFirst("// swift-protect:".count).split(whereSeparator: \.isWhitespace).map(String.init)
-                    try contracts.record(words, at: token, in: file, locations: locations)
-                }
+                contracts.preserveSource(arguments, in: site.file)
             }
         }
         return contracts
     }
 
-    private mutating func record(_ words: [String], at token: TokenSyntax, in file: URL,
-                                 locations: SourceLocationConverter) throws {
-        let location = locations.location(for: token.positionAfterSkippingLeadingTrivia)
-        let invalid = Failure("Invalid or misplaced swift-protect annotation '\(words.joined(separator: " "))' at \(location.file):\(location.line).")
-        if words == ["on-demand-directory"] {
-            throw Failure("Replace // swift-protect: on-demand-directory in \(location.file) with #protectDirectory(cacheDecryptedStrings: false) in a separate Swift file in the same folder.")
-        }
-
-        var parent = token.parent
-        while let node = parent, node.firstToken(viewMode: .sourceAccurate) == token {
-            if words == ["preserve-log"], let call = node.as(FunctionCallExprSyntax.self),
-               let parenthesis = call.leftParen {
-                let position = locations.location(for: parenthesis.positionAfterSkippingLeadingTrivia)
-                let site = SourceSite(file: position.file, line: position.line, column: position.column)
-                preservedLogs.insert(site)
-                return
-            }
-            if let macro = node.as(MacroDeclSyntax.self) {
-                try recordMacro(macro, words: words, invalid: invalid)
-                return
-            }
-            if node.is(FunctionDeclSyntax.self) || node.is(InitializerDeclSyntax.self) {
-                guard words.count == 2, ["diagnostic", "argument"].contains(words[0]),
-                      let parameter = try? ProtectedParameter.resolve(named: words[1], on: node) else { throw invalid }
-                let site = Self.site(of: parameter.declarationName, file: file.canonical.path, locations: locations)
-                guard arguments[site]?[parameter.argumentLabel] == nil else { throw invalid }
-                arguments[site, default: [:]][parameter.argumentLabel] = words[0] == "diagnostic" ? .diagnostic : .configuredArgument
-                return
-            }
-            parent = node.parent
-        }
-        throw invalid
+    private static func isContract(_ name: String) -> Bool {
+        // SwiftProtect 0.3 exported ProtectDiagnostic before the API was renamed.
+        name == "ProtectLiteralArgument" || name == "ProtectDiagnostic" || MacroProtection.Marker(rawValue: name) != nil
     }
 
-    /// Resolve the attribute through the compiler so an unrelated macro with
-    /// the same spelling cannot change which strings we protect.
-    func resolveArguments(using evidence: SemanticEvidence, edits: inout [String: LiteralEdits]) throws -> [SourceSite: [String: LiteralSelection]] {
-        var selections = arguments
-        for (marker, syntax) in argumentMarkers {
-            guard try evidence.isSwiftProtectMarker(at: marker) else { continue }
-            let attribute = syntax.attribute
-            guard let declaration = attribute.parent?.parent else { throw Failure("Missing declaration at \(marker).") }
+    private func resolve(_ annotation: Annotation, identifiers: MacroIdentifiers,
+                         into contracts: inout SourceContracts) throws {
+        let attribute = annotation.attribute
+        guard let declaration = attribute.parent?.parent else { throw Failure("Missing annotated declaration.") }
+        let file = annotation.site.file
+        if let macro = declaration.as(MacroDeclSyntax.self) {
+            let role = try MacroProtection.read(attribute, on: macro)
+            let site = Self.site(of: macro.name, file: file, locations: annotation.locations)
+            try contracts.record(role, for: macro.name.text, at: site, identifiers: identifiers)
+        } else {
             let parameter = try ProtectedParameter.resolve(attribute, on: declaration)
-            let site = Self.site(of: parameter.declarationName, file: marker.file, locations: syntax.locations)
-            guard selections[site]?[parameter.argumentLabel] == nil else {
-                throw Failure("Duplicate protection for the same parameter at \(marker.file):\(marker.line).")
-            }
-            selections[site, default: [:]][parameter.argumentLabel] = .literalArgument
-            edits[marker.file, default: LiteralEdits()].replacements.append(Self.removeMarker(attribute))
+            let site = Self.site(of: parameter.declarationName, file: file, locations: annotation.locations)
+            try contracts.protectArgument(parameter.argumentLabel, at: site)
         }
-        return selections
-    }
-
-    /// Once the parameter is selected, its original name may no longer exist
-    /// in the rewritten function. Keep line numbers stable for diagnostics.
-    private static func removeMarker(_ attribute: AttributeSyntax) -> SourceEdit {
-        let start = attribute.positionAfterSkippingLeadingTrivia.utf8Offset
-        let end = attribute.endPositionBeforeTrailingTrivia.utf8Offset
-        let newlines = attribute.trimmedDescription.filter(\.isNewline)
-        let edit = SourceEdit(range: start..<end, replacement: newlines.isEmpty ? " " : newlines)
-        return edit
+        contracts.removeMarker(attribute, in: file)
     }
 
     private static func site(of name: TokenSyntax, file: String, locations: SourceLocationConverter) -> SourceSite {
-        let position = locations.location(for: name.positionAfterSkippingLeadingTrivia)
-        let site = SourceSite(file: file, line: position.line, column: position.column)
+        let point = locations.location(for: name.positionAfterSkippingLeadingTrivia)
+        let site = SourceSite(file: file, line: point.line, column: point.column)
         return site
     }
+}
 
-    private mutating func recordMacro(_ macro: MacroDeclSyntax, words: [String], invalid: Failure) throws {
-        guard let definition = macro.definition?.value.as(MacroExpansionExprSyntax.self),
-              let plugin = MacroImplementation.pluginModule(of: definition),
-              let type = definition.arguments.first(where: { $0.label?.text == "type" }),
-              let name = type.expression.as(StringLiteralExprSyntax.self)?.representedLiteralValue else { throw invalid }
-        let implementation = plugin + "." + name
-        let spelling = macro.name.text
-        switch words {
-        case ["source-text"]: sourceText.insert(spelling)
-        case ["string-markers"] where marker == nil: marker = implementation
-        case ["logger"] where logger == nil: logger = implementation
-        case ["message"] where message == nil: message = implementation
-        default:
-            guard words.count == 2, words[0] == "level", levels[spelling] == nil else { throw invalid }
-            levels[spelling] = words[1]
+/// Only compiler-verified annotations reach the rename and literal passes.
+struct SourceContracts {
+    private(set) var arguments: [SourceSite: [String: LiteralSelection]] = [:]
+    private(set) var markerEdits: [String: LiteralEdits] = [:]
+    private var logging = LoggingPolicy.Declarations()
+    private var markedMacros = Set<SourceSite>()
+    fileprivate private(set) var sourceDeclarations: [String: Set<SourceSite>] = [:]
+    private var sourceArguments: [String: [SourceExtent]] = [:]
+
+    fileprivate mutating func record(_ role: MacroProtection, for name: String, at site: SourceSite,
+                                     identifiers: MacroIdentifiers) throws {
+        guard markedMacros.insert(site).inserted else { throw Failure("Conflicting annotations on #\(name).") }
+        guard let implementation = identifiers.implementations[name]?[site] else {
+            throw Failure("Declare #\(name) with #externalMacro(module:type:).")
+        }
+        switch role {
+        case .logger:
+            try logging.registerLogger(implementation)
+        case .message(let level):
+            try logging.registerMessage(implementation, name: name, level: level)
+        case .argumentSource:
+            sourceDeclarations[name, default: []].insert(site)
         }
     }
 
-    func applying(to defaults: ReleasePolicy) throws -> ReleasePolicy {
-        var policy = defaults
-        policy.sourceTextMacros = sourceText.union(defaults.sourceTextMacros ?? [])
-        policy.protectedStrings?.markerImplementation = marker
-        if logger != nil || message != nil || !levels.isEmpty {
-            guard let logger, let message, defaults.protectedLogging == nil else {
-                throw Failure("Declare one logger and one message macro together, in source or in --config.")
-            }
-            policy.protectedLogging = LoggingPolicy(loggerImplementation: logger, messageImplementation: message,
-                                                     levelAliases: levels, disallowedCalls: nil)
-        }
-        try policy.validate()
+    func loggingPolicy(configured: LoggingPolicy?) throws -> LoggingPolicy? {
+        let policy = try logging.resolve(configured: configured)
         return policy
+    }
+
+    fileprivate mutating func protectArgument(_ label: String, at site: SourceSite) throws {
+        guard arguments[site]?[label] == nil else { throw Failure("Duplicate protection for the same parameter.") }
+        arguments[site, default: [:]][label] = .literalArgument
+    }
+
+    fileprivate mutating func preserveSource(_ arguments: SourceExtent, in file: String) {
+        sourceArguments[file, default: []].append(arguments)
+    }
+
+    func preservesSource(at site: SourceSite) -> Bool {
+        sourceArguments[site.file]?.contains { $0.contains(site) } == true
+    }
+
+    /// Keep line numbers stable when removing attributes from the protected copy.
+    fileprivate mutating func removeMarker(_ attribute: AttributeSyntax, in file: String) {
+        let start = attribute.positionAfterSkippingLeadingTrivia.utf8Offset
+        let end = attribute.endPositionBeforeTrailingTrivia.utf8Offset
+        let newlines = attribute.trimmedDescription.filter(\.isNewline)
+        let removal = SourceEdit(range: start..<end, replacement: newlines.isEmpty ? " " : newlines)
+        markerEdits[file, default: LiteralEdits()].replacements.append(removal)
     }
 }

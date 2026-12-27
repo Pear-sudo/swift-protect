@@ -45,7 +45,7 @@ struct SourceCatalog {
     private(set) var regeneratedSites: Set<SourceSite> = []
     private(set) var annotatedDeclarations: [SourceSite: SourceExtent] = [:]
     private(set) var freestandingMacros: [SourceSite: SourceExtent] = [:]
-    private(set) var sourceTextSites: Set<SourceSite> = []
+    private(set) var annotations: SourceAnnotations
     private(set) var repeatedCalls = RepeatedConditionalCalls()
     private(set) var conditionalRegions: [String: [SourceExtent]] = [:]
     private(set) var packageManifests: Set<String> = []
@@ -66,14 +66,15 @@ struct SourceCatalog {
          literalNames: ReleasePolicy.LiteralNames = .conservative,
          binaryCheck: ReleasePolicy.BinaryCheck = .linkedIdentities) throws {
         runtimeNames = resourceNames
+        annotations = SourceAnnotations(sourceTextMacros: sourceTextMacros)
         macroIdentifiers = MacroIdentifiers(selected: macroGeneratedNames,
                                             acceptsInputs: literalNames == .annotatedContracts && binaryCheck == .linkedIdentities)
         self.literalNames = literalNames
         strictCandidates = binaryCheck == .originalSpellings ? [] : nil
-        for url in urls { try collectSource(at: url, sourceTextMacros: sourceTextMacros) }
+        for url in urls { try collectSource(at: url) }
     }
 
-    private mutating func collectSource(at url: URL, sourceTextMacros: Set<String>) throws {
+    private mutating func collectSource(at url: URL) throws {
         let path = url.canonical.path
         let bytes = try Data(contentsOf: url)
         guard let source = String(data: bytes, encoding: .utf8) else { throw Failure("Invalid UTF-8: \(path)") }
@@ -85,6 +86,9 @@ struct SourceCatalog {
         let isEditable = !tree.hasError
         if !isEditable { unparsedFiles.insert(path) }
         let converter = SourceLocationConverter(fileName: path, tree: tree)
+        if source.contains("// swift-protect:") {
+            try SourceAnnotations.rejectRetiredDirectives(in: tree, locations: converter)
+        }
         let reservesMacroLiterals = literalNames == .conservative && source.contains("import SwiftSyntax")
         var file = ParsedFile(bytes: bytes)
         for token in tree.tokens(viewMode: .sourceAccurate) {
@@ -99,7 +103,7 @@ struct SourceCatalog {
             let location = converter.location(for: position)
             let site = SourceSite(file: path, line: location.line, column: location.column)
             if token.tokenKind == .atSign || token.tokenKind == .pound || token.text == "Self" {
-                collectExpansion(token, at: site, locations: converter, sourceTextMacros: sourceTextMacros)
+                collectExpansion(token, at: site, locations: converter)
                 continue
             }
             if case .stringSegment = token.tokenKind {
@@ -152,7 +156,7 @@ struct SourceCatalog {
     }
 
     private mutating func collectExpansion(_ token: TokenSyntax, at site: SourceSite,
-                                           locations converter: SourceLocationConverter, sourceTextMacros: Set<String>) {
+                                           locations converter: SourceLocationConverter) {
         regeneratedSites.insert(site)
         macroIdentifiers.collectInvocation(token, at: site, locations: converter)
         if token.tokenKind == .atSign, let declaration = token.parent?.parent?.parent,
@@ -163,12 +167,7 @@ struct SourceCatalog {
            expansion.is(MacroExpansionExprSyntax.self) || expansion.is(MacroExpansionDeclSyntax.self) {
             freestandingMacros[site] = SourceExtent(expansion, locations: converter)
         }
-        if let macro = token.parent?.as(MacroExpansionExprSyntax.self), sourceTextMacros.contains(macro.macroName.text) {
-            for argumentToken in macro.arguments.tokens(viewMode: .sourceAccurate) {
-                let argument = converter.location(for: argumentToken.positionAfterSkippingLeadingTrivia)
-                sourceTextSites.insert(SourceSite(file: site.file, line: argument.line, column: argument.column))
-            }
-        }
+        annotations.collect(token, file: site.file, locations: converter)
     }
 
     private mutating func collectLookupContext(_ token: TokenSyntax, at site: SourceSite,

@@ -9,6 +9,46 @@ struct LoggingPolicy: Decodable {
     let levelAliases: [String: String]?
     let disallowedCalls: Set<String>?
 
+    struct Declarations {
+        private var logger: String?
+        private var message: String?
+        private var levels: [String: String] = [:]
+
+        mutating func registerLogger(_ implementation: String) throws {
+            guard logger == nil || logger == implementation else {
+                throw Failure("All @ProtectLogger declarations must use the same implementation.")
+            }
+            logger = implementation
+        }
+
+        mutating func registerMessage(_ implementation: String, name: String, level: String?) throws {
+            guard message == nil || message == implementation else {
+                throw Failure("All @ProtectLogMessage declarations must use the same implementation.")
+            }
+            if let level {
+                guard levels[name] == nil || levels[name] == level else {
+                    throw Failure("Conflicting log levels for #\(name).")
+                }
+                levels[name] = level
+            }
+            message = implementation
+        }
+
+        func resolve(configured: LoggingPolicy?) throws -> LoggingPolicy? {
+            guard logger != nil || message != nil else { return configured }
+            guard configured == nil else {
+                throw Failure("Choose either SwiftProtect logging annotations or protectedLogging in the configuration file.")
+            }
+            guard let logger, let message else {
+                throw Failure("Custom logging needs both @ProtectLogger and @ProtectLogMessage.")
+            }
+            let policy = LoggingPolicy(loggerImplementation: logger, messageImplementation: message,
+                                       levelAliases: levels, disallowedCalls: nil)
+            try policy.validate()
+            return policy
+        }
+    }
+
     func validate() throws {
         let names = [loggerImplementation, messageImplementation]
         guard Set(names).count == 2, names.allSatisfy({ $0.split(separator: ".").count == 2 }) else {

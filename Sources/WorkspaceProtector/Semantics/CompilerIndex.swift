@@ -35,6 +35,7 @@ struct SemanticEvidence {
     var tupleLabels: [SourceSite: [TupleResultLabels.Label]] = [:]
     var witnesses = AssociatedTypeWitnesses()
     var calls = CompiledCalls()
+    var contracts = SourceContracts()
     var generatedReferences: Set<String> = []
     var implicitMacroReferences: [SourceSite: Set<String>] = [:]
     var nestedMacroReferences: [SourceSite: Set<String>] = [:]
@@ -57,7 +58,7 @@ struct SemanticEvidence {
     /// agree on one written declaration, including in shared source files.
     mutating func separateShorthandReads(in source: SourceCatalog) {
         for (spelling, conditions) in source.shorthandSites {
-            for site in conditions where !source.sourceTextSites.contains(site) && !source.lexicalBindings.implicitParameters.contains(site) {
+            for site in conditions where !contracts.preservesSource(at: site) && !source.lexicalBindings.implicitParameters.contains(site) {
                 separateShorthandRead(at: site, spelling: spelling)
             }
         }
@@ -106,6 +107,7 @@ struct CompilerIndex {
             let ordered = providers.sorted { ($0.module, $0.recordName) < ($1.module, $1.recordName) }
             try collect(ordered, source: source, ownedModules: ownedModules, evidence: &evidence)
         }
+        evidence.contracts = try source.annotations.resolve(using: evidence, identifiers: source.macroIdentifiers)
         source.repeatedCalls.bind(in: &evidence)
         let witnesses = evidence.witnesses
         try witnesses.link(in: &evidence, source: source)

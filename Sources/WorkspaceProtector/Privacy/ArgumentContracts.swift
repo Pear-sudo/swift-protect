@@ -6,9 +6,8 @@ struct ArgumentContracts {
     private let selections: [String: [String: LiteralSelection]]
     private let calls: CompiledCalls
 
-    static func bind(_ contracts: SourceContracts, using evidence: SemanticEvidence,
-                     edits: inout [String: LiteralEdits]) throws -> Self {
-        let arguments = try contracts.resolveArguments(using: evidence, edits: &edits)
+    static func bind(using evidence: SemanticEvidence) throws -> Self {
+        let arguments = evidence.contracts.arguments
         var selections: [String: [String: LiteralSelection]] = [:]
         var unmatched = Set(arguments.keys)
         if !unmatched.isEmpty {
