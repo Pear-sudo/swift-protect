@@ -113,7 +113,9 @@ struct TargetGraph {
 
     private func packageTarget(_ target: SwiftPackage.Target, in package: SwiftPackage,
                                packages: [String: [String]], schemes: Set<String>) throws -> DiscoveredTarget {
-        let role: DiscoveredTarget.Role = package.isBuildDependency ? .buildDependency : (target.type == "test" ? .excludedTest : .protected)
+        let role: DiscoveredTarget.Role
+        if package.isBuildDependency { role = .buildDependency }
+        else { role = target.type == "test" ? .excludedTest : .protected }
         let names = target.targetDependencies ?? []
         let local = package.targets.filter { names.contains($0.name) }
         guard local.count == names.count else { throw Failure("Incomplete package dependencies for \(target.name).") }

@@ -10,7 +10,7 @@ struct StagedRelease {
         return path
     }
 
-    func excludingSkippedTargets(in report: WorkspaceDiscovery) -> Self {
+    func sourcesForProtection(in report: WorkspaceDiscovery) -> Self {
         let excluded = report.excludedTargetSources.union(report.buildDependencyFiles)
         let included = swiftFiles.filter { !excluded.contains(relativePath($0)) }
         let stage = Self(output: output, source: source, swiftFiles: included)
@@ -38,14 +38,7 @@ struct StagedRelease {
             let original = layout.sources.root.appendingPathComponent(relativePath)
             try copyEntry(from: original, to: destination, swiftFiles: &files)
         }
-        for path in layout.packages.flatMap(\.placeholderSources) {
-            let file = source.appendingPathComponent(path)
-            guard file.isInside(source) else { throw Failure("Invalid package placeholder: \(path)") }
-            let folder = file.deletingLastPathComponent()
-            let directory = file.pathExtension == "c" ? folder.appendingPathComponent("include") : folder
-            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Data().write(to: file, options: .withoutOverwriting)
-        }
+        for package in layout.packages { try package.stagePlaceholders(in: source) }
         let stage = Self(output: output, source: source, swiftFiles: files.sorted { $0.path < $1.path })
         return stage
     }

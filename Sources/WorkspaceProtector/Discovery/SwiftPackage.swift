@@ -34,12 +34,17 @@ struct SwiftPackage {
 
         /// The checkout directory can have any name. Require the package's
         /// library, compiler plug-in and executable together before excluding it.
-        var isProtector: Bool {
-            name == "WorkspaceProtector"
-                && products.contains { $0.name == "swift-protect" && $0.type.keys.contains("executable") }
-                && products.contains { $0.name == "SwiftProtect" && $0.targets == ["SwiftProtect"] && $0.type.keys.contains("library") }
-                && targets.contains { $0.name == "SwiftProtectPlugin" && $0.type == "macro"
-                    && $0.productMemberships?.contains("SwiftProtect") == true }
+        var markerLibrary: Product? {
+            guard name == "WorkspaceProtector",
+                  products.contains(where: { $0.name == "swift-protect" && $0.type.keys.contains("executable") }),
+                  let library = products.first(where: { $0.name == "SwiftProtect" && $0.type.keys.contains("library") }),
+                  library.targets == [library.name] else { return nil }
+            let hasPlugin = targets.contains { target in
+                target.name == "SwiftProtectPlugin" && target.type == "macro"
+                    && target.productMemberships?.contains(library.name) == true
+            }
+            guard hasPlugin else { return nil }
+            return library
         }
     }
 
@@ -49,13 +54,16 @@ struct SwiftPackage {
     let products: [Product]
     let files: [String: Set<String>]
     let isBuildDependency: Bool
-    let placeholderSources: [String]
+    private let placeholderSources: [String]
 
     static func collect(_ directory: URL, into sources: inout WorkspaceSources) throws -> Self {
         let description = try describe(directory)
         let manifest = try sources.relativePath(directory.appendingPathComponent("Package.swift"))
-        let isProtector = description.isProtector
-        let variants = isProtector ? [] : try collectMetadata(in: directory, into: &sources)
+        let library = description.markerLibrary
+
+        // The app's workspace owns dependency resolution. The protector's
+        // standalone pins and Xcode schemes apply only to the CLI checkout.
+        let variants = library == nil ? try collectMetadata(in: directory, into: &sources) : []
         for dependency in description.dependencies where dependency.type == "fileSystem" {
             guard let path = dependency.path else { throw Failure("Missing local package path in \(manifest).") }
             try sources.includePackage(URL(fileURLWithPath: path))
@@ -66,7 +74,7 @@ struct SwiftPackage {
         var placeholders: [String] = []
         for target in description.targets {
             let folder = directory.appendingPathComponent(target.path).standardized
-            if isProtector && target.productMemberships?.contains("SwiftProtect") != true {
+            if let library, target.productMemberships?.contains(library.name) != true {
                 let path = try sources.relativePath(folder)
                 let placeholder = try placeholderSource(for: target, in: path)
                 placeholders.append(placeholder)
@@ -76,17 +84,19 @@ struct SwiftPackage {
                 throw Failure("Cannot determine Swift protection for \(manifest) target \(target.name) (\(target.moduleType)).")
             }
             targets.append(target)
-            let individualFiles = isProtector || folder.path == directory.path
-            if !individualFiles { try sources.include(folder) }
+
+            let includeFolder = library == nil && folder.path != directory.path
+            if includeFolder { try sources.include(folder) }
             for name in names where name.hasSuffix(".swift") {
                 let file = folder.appendingPathComponent(name)
-                if individualFiles { try sources.include(file) }
+                if !includeFolder { try sources.include(file) }
                 files[target.name, default: []].insert(try sources.relativePath(file))
             }
         }
-        let products = isProtector ? description.products.filter { $0.name == "SwiftProtect" } : description.products
+
+        let products = library.map { [$0] } ?? description.products
         let package = Self(manifest: manifest, manifestFiles: variants.union([manifest]), targets: targets,
-                           products: products, files: files, isBuildDependency: isProtector, placeholderSources: placeholders)
+                           products: products, files: files, isBuildDependency: library != nil, placeholderSources: placeholders)
         return package
     }
 
@@ -97,6 +107,18 @@ struct SwiftPackage {
         case "SwiftTarget": return directory + "/Unused.swift"
         case "ClangTarget": return directory + "/Unused.c"
         default: throw Failure("Unsupported build dependency target \(target.name) (\(target.moduleType)).")
+        }
+    }
+
+    func stagePlaceholders(in source: URL) throws {
+        for path in placeholderSources {
+            let file = source.appendingPathComponent(path)
+            guard file.isInside(source) else { throw Failure("Invalid package placeholder: \(path)") }
+            let folder = file.deletingLastPathComponent()
+            // SwiftPM also requires a public headers directory for a C library.
+            let directory = file.pathExtension == "c" ? folder.appendingPathComponent("include") : folder
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data().write(to: file, options: .withoutOverwriting)
         }
     }
 

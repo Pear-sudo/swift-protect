@@ -58,7 +58,7 @@ struct WorkspaceBuild {
         let workspace = XcodeWorkspace(stage: stage, policy: project.policy, cache: cache)
         let report = try WorkspaceDiscovery.discover(layout, workspace: workspace, options: options)
 
-        let production = stage.excludingSkippedTargets(in: report)
+        let production = stage.sourcesForProtection(in: report)
         let contracts = try SourceContracts.read(in: production, productionSources: report.productionSources)
         let policy = try contracts.applying(to: project.policy)
         let build = Self(cache: cache, policy: policy, contracts: contracts, discovery: report, stage: production)
