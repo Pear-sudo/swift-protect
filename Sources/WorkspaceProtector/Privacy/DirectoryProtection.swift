@@ -16,8 +16,8 @@ struct DirectoryProtection {
             settings.lifetimes[directory] = .onDemand
         }
 
-        let sites = catalog.macroUses["protectDirectory", default: []]
-        for site in sites.sorted(by: { ($0.file, $0.line, $0.column) < ($1.file, $1.line, $1.column) }) {
+        let sites = catalog.macroUses["protectDirectory", default: []].sorted { $0.file < $1.file }
+        for site in sites {
             guard evidence.modulesByPath[site.file]?.isEmpty == false,
                   try evidence.isSwiftProtectMarker(at: site) else { continue }
             let file = URL(fileURLWithPath: site.file)
@@ -31,6 +31,7 @@ struct DirectoryProtection {
     /// The nearest explicit choice wins, including an opt-in to caching
     /// below a folder that decrypts on every access.
     func lifetime(for path: String) -> LiteralLifetime {
+        guard !lifetimes.isEmpty else { return .cached }
         var directory = (path as NSString).deletingLastPathComponent
         while !directory.isEmpty {
             if let lifetime = lifetimes[directory] { return lifetime }
@@ -60,8 +61,8 @@ struct DirectoryProtection {
         }
         guard !tree.hasError, statements.count == 1,
               let marker = statements.first?.item.asProtocol((any FreestandingMacroExpansionSyntax).self),
-              marker.macroName.text == "protectDirectory" else {
-            throw Failure("Move #protectDirectory in \(path) to its own Swift file with only plain imports, comments and one top-level #protectDirectory.")
+              marker.macroName.identifier?.name == "protectDirectory" else {
+            throw Failure("\(path) must contain only plain imports, comments and one top-level #protectDirectory. Move other code to a separate file.")
         }
         do {
             let options = try DirectoryOptions.read(marker)

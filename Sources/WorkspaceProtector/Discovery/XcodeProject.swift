@@ -237,13 +237,16 @@ extension XcodeProject {
     private func updateFileReferences(in updated: inout [String: Object], plan: SourceFilePlan) {
         var removed = Set<String>()
         for (id, file) in paths {
-            guard let change = plan.change(for: file), let path = objects[id]?["path"] as? String else { continue }
-            switch change {
-            case .remove:
+            guard let path = objects[id]?["path"] as? String else { continue }
+            guard let replacement = plan.outputReference(to: file, writtenAs: path) else {
                 removed.insert(id)
-            case .rename(let alias):
-                updated[id]?["path"] = Self.replacingFilename(in: path, with: alias)
-                if objects[id]?["name"] as? String == file.lastPathComponent { updated[id]?["name"] = alias }
+                continue
+            }
+            if replacement != path {
+                updated[id]?["path"] = replacement
+                if objects[id]?["name"] as? String == file.lastPathComponent {
+                    updated[id]?["name"] = (replacement as NSString).lastPathComponent
+                }
             }
         }
         if !removed.isEmpty { removeReferences(removed, from: &updated) }
@@ -270,22 +273,26 @@ extension XcodeProject {
 
     private func updateSynchronizedFolders(in updated: inout [String: Object], plan: SourceFilePlan) {
         for (id, folder) in synchronizedGroups {
-            for rule in objects[id]?["exceptions"] as? [String] ?? [] {
-                guard let members = objects[rule]?["membershipExceptions"] as? [String] else { continue }
-                updated[rule]?["membershipExceptions"] = members.compactMap { path -> String? in
-                    switch plan.change(for: folder.appendingPathComponent(path)) {
-                    case .remove: return nil
-                    case .rename(let name): return Self.replacingFilename(in: path, with: name)
-                    case nil: return path
+            func outputPath(_ path: String) -> String? {
+                let file = folder.appendingPathComponent(path)
+                return plan.outputReference(to: file, writtenAs: path)
+            }
+
+            let exceptions = objects[id]?["exceptions"] as? [String] ?? []
+            for rule in [id] + exceptions {
+                guard let settings = objects[rule] else { continue }
+                if let members = settings["membershipExceptions"] as? [String] {
+                    updated[rule]?["membershipExceptions"] = members.compactMap(outputPath)
+                }
+                for (key, value) in settings where key == "explicitFileTypes" || key.hasSuffix("ByRelativePath") {
+                    guard let entries = value as? Object else { continue }
+                    var replacements: Object = [:]
+                    for (path, options) in entries {
+                        if let destination = outputPath(path) { replacements[destination] = options }
                     }
+                    updated[rule]?[key] = replacements
                 }
             }
         }
-    }
-
-    private static func replacingFilename(in path: String, with name: String) -> String {
-        guard let last = path.lastIndex(of: "/") else { return name }
-        let result = String(path[...last]) + name
-        return result
     }
 }
