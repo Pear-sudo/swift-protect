@@ -99,7 +99,7 @@ struct MacroIdentifiers {
     /// inputs. Diagnose it when binding a product file, before making edits.
     private static func inputs(of declaration: Syntax, marker: String) -> [TokenSyntax]? {
         switch marker {
-        case "MacroInput":
+        case "LinkMacroIdentifier", "MacroInput":
             if let named = declaration.asProtocol((any NamedDeclSyntax).self) { return [named.name] }
             guard let variable = declaration.as(VariableDeclSyntax.self) else { return [] }
             let names = variable.bindings.compactMap { $0.pattern.as(IdentifierPatternSyntax.self)?.identifier }
@@ -173,14 +173,14 @@ struct MacroIdentifiers {
 
         guard let definitions = macroDefinitions(at: anchor, using: evidence),
               definitions.count == 1, let marker = definitions.first, let plugin = plugins[marker] else {
-            throw Failure("Cannot resolve macro input marker at \(anchor).")
+            throw Failure("Cannot resolve macro identifier annotation at \(anchor).")
         }
         return plugin
     }
 
     private func indexedInputs(at site: SourceSite, using evidence: SemanticEvidence) throws -> [IndexedDeclaration] {
         let inputs = evidence.bindings[site, default: []].compactMap { evidence.declarations[$0] }.filter { $0.definition == site }
-        guard !inputs.isEmpty else { throw Failure("Missing indexed macro input at \(site).") }
+        guard !inputs.isEmpty else { throw Failure("Missing indexed declaration for linked identifier at \(site).") }
         return inputs
     }
 
@@ -189,7 +189,7 @@ struct MacroIdentifiers {
         let name = Name(plugin: plugin, spelling: declaration.spelling)
         let tokens = identifierTokens(for: name, using: evidence)
         guard !tokens.isEmpty, declaredOutputs[name] == nil else {
-            throw Failure("Missing or conflicting input identifier for \(plugin).\(name.spelling) at \(declaration.definition).")
+            throw Failure("Missing or conflicting linked identifier for \(plugin).\(name.spelling) at \(declaration.definition).")
         }
         evidence.macroInputPlugins[usr] = plugin
         evidence.macroInputTokens.formUnion(tokens)

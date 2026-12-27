@@ -65,7 +65,7 @@ An external protocol can require a type named `Item` and a property `var entry: 
 
 The protector asks `swift-demangle` for the candidate requirement signatures in one batch. It checks that the same protocol requires that exact associated type as the result. A wrapped result such as `[Item]`, an unrecognized signature, or another protocol that still requires the name can prevent a rename. When the protector owns the protocol too, the protocol and its implementations continue to share a replacement name.
 
-When a project macro writes a name such as `TokenSyntax.identifier("Record")`, renaming the type alone would break the generated code. `@MacroInput` lets the protector update the declaration and that literal together. `@MacroInputCases` does the same for every case of an enum.
+When a project macro writes a name such as `TokenSyntax.identifier("Record")`, renaming the type alone would break the generated code. `@LinkMacroIdentifier` lets the protector update the declaration and that literal together. `@MacroInputCases` does the same for every case of an enum.
 
 For markers imported from `SwiftProtect`, `MacroIdentifiers` looks for a single project plug-in containing matching identifier literals for all names on the marked declaration. Missing or ambiguous matches stop the build. For a project that defines its own markers, the compiler identifies the plug-in that implements the marker. Fixed `named(...)` outputs with matching identifier tokens and compiler evidence are discovered automatically.
 

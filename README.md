@@ -216,8 +216,10 @@ With this annotation, `swift-protect decode-log` displays `warning` for `#warn("
 
 ### Macros that read or generate source
 
+Update the CLI before replacing `@MacroInput` with `@LinkMacroIdentifier`. Older CLIs do not recognize the new annotation.
+
 - Put `@PreserveArgumentSource` on a macro that reads its arguments as source text. For example, a macro that displays `total + tax` should still display those names after protection.
-- If your macro writes `TokenSyntax.identifier("Record")` to refer to a type named `Record`, mark that type with `@MacroInput`. The protector changes both names together. Mark every declaration the macro refers to by that name.
+- If a macro uses `TokenSyntax.identifier("log")` to check whether the caller wrote `#log`, apply `@LinkMacroIdentifier` to each `log` overload. The protector renames the macro and updates the comparison together. The same rule applies to names the macro writes into generated code.
 - Use `@MacroInputCases` on an enum when your macro writes the names of its cases. For both annotations the protector must find exactly one plug-in in your project containing matching identifier literals for all the marked names.
 
 ### Migration guide
