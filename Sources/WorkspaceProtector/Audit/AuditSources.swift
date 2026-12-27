@@ -22,7 +22,7 @@ enum AuditDigest {
 struct SourceOrigin: Codable, Hashable {
     enum Role: String, Codable {
         case renamed, retained, literal, database, preference, notification, codingKey, localized
-        case protectedString, logMessage, filename, linkedObject, additionalImage
+        case protectedString, logMessage, filename, linkedObject, additionalImage, unchangedResource
     }
 
     let role: Role
@@ -30,6 +30,10 @@ struct SourceOrigin: Codable, Hashable {
     let file: String?
     let line: Int?
     let column: Int?
+
+    var isLiteralArgument: Bool {
+        role == .protectedString && reason == LiteralSelection.literalArgument.rawValue
+    }
 
     init(_ role: Role, _ reason: String, at site: SourceSite? = nil) {
         self.role = role
@@ -48,6 +52,7 @@ struct AuditSources: Codable {
     private(set) var modules: Set<String>?
     private var linkedObjects: [String: [Int: [String]]] = [:]
     private var dependencySQL: [String: [String: Int]]?
+    private var originalResources: [String: String]?
 
     mutating func recordProducts(_ plan: BuildPlan) {
         modules = Set(plan.modules)
@@ -65,31 +70,62 @@ struct AuditSources: Codable {
         return products.contains(path) ? .ownedImage : .additionalImage
     }
 
-    /// A database driver and its callers can use the same standard SQL. Only
-    /// automatic SQL rules can receive this attribution, never explicit markers.
-    mutating func recordDependencySQL(in baseline: Distribution) throws {
-        let automatic = Set(origins.compactMap { digest, sites -> String? in
-            let protections = sites.filter { $0.role == .protectedString }
-            guard !protections.isEmpty, protections.allSatisfy({
-                $0.reason == LiteralSelection.sqlStatement.rawValue || $0.reason == LiteralSelection.sqlFragment.rawValue
-            }) else { return nil }
-            return digest
+    /// Retain evidence from the original build for strings that may also
+    /// occur in independently compiled libraries or unchanged resources.
+    mutating func recordBaseline(in baseline: Distribution) throws {
+        let arguments = Set(origins.compactMap { digest, sites in
+            sites.contains(where: \.isLiteralArgument) ? digest : nil
         })
-        guard !automatic.isEmpty else { return }
+        let automaticSQL = automaticSQLDigests()
+        guard !arguments.isEmpty || !automaticSQL.isEmpty else { return }
 
+        var resources: [String: String] = [:]
         try baseline.visit { file, image in
-            guard let image, scope(of: file.name, isImage: true) == .additionalImage else { return }
+            guard let image else {
+                if !arguments.isEmpty, try Self.containsArgument(in: file, digests: arguments) {
+                    resources[file.name] = AuditDigest.of(file.bytes)
+                }
+                return
+            }
+            guard !automaticSQL.isEmpty, scope(of: file.name, isImage: true) == .additionalImage else { return }
             var counts: [String: Int] = [:]
             try DistributionText(file: file).visitImage(image) { value, section, _ in
                 guard section != "symbols" else { return }
                 let digest = AuditDigest.of(value)
-                if automatic.contains(digest) { counts[section + "/" + digest, default: 0] += 1 }
+                if automaticSQL.contains(digest) { counts[section + "/" + digest, default: 0] += 1 }
             }
             if !counts.isEmpty {
                 if dependencySQL == nil { dependencySQL = [:] }
                 dependencySQL?[file.name] = counts
             }
         }
+        originalResources = resources.isEmpty ? nil : resources
+    }
+
+    private static func containsArgument(in file: BinaryContents, digests: Set<String>) throws -> Bool {
+        var found = false
+        _ = try DistributionText(file: file).visitStructuredResource { value, _, _ in
+            guard !found, value.utf8.count < StringInspection.minimumFragmentBytes else { return }
+            found = digests.contains(AuditDigest.of(value))
+        }
+        return found
+    }
+
+    /// A database driver and its callers can use the same SQL. An explicit
+    /// protection request always takes precedence over this automatic rule.
+    private func automaticSQLDigests() -> Set<String> {
+        let digests = Set(origins.compactMap { digest, sites -> String? in
+            let protections = sites.filter { $0.role == .protectedString }
+            guard !protections.isEmpty, protections.allSatisfy({
+                $0.reason == LiteralSelection.sqlStatement.rawValue || $0.reason == LiteralSelection.sqlFragment.rawValue
+            }) else { return nil }
+            return digest
+        })
+        return digests
+    }
+
+    func isUnchangedResource(_ path: String, digest: String) -> Bool {
+        originalResources?[path] == digest
     }
 
     func baselineSQL(for file: String) -> [String: Int] {

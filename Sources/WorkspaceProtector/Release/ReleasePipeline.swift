@@ -60,8 +60,8 @@ enum ReleasePipeline {
         var edits = logging.edits
         let strings = try protectStrings(build, catalog: catalog, evidence: evidence, sources: sources, edits: &edits)
         var inventory = strings?.sources
-        if policy.protectedStrings?.sql == true, inventory != nil {
-            try inventory?.recordDependencySQL(in: Distribution(plan: build.plan, products: build.indexProducts))
+        if policy.protectedStrings != nil, inventory != nil {
+            try inventory?.recordBaseline(in: Distribution(plan: build.plan, products: build.indexProducts))
         }
 
         let files = try policy.concealSourceFilenames == true ? SourceFilenames.plan(for: build.discovery, in: copy, ids: ids) : nil

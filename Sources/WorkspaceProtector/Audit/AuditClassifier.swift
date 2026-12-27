@@ -35,8 +35,15 @@ enum AuditClassifier {
             return .protectedLiteral
         }
         let diagnosticsOnly = protections.allSatisfy { $0.reason == LiteralSelection.diagnostic.rawValue }
-        if MachOImage.Region.isRuntimeName(section), diagnosticsOnly || value.utf8.count < StringInspection.minimumFragmentBytes {
+        let short = value.utf8.count < StringInspection.minimumFragmentBytes
+        if MachOImage.Region.isRuntimeName(section), diagnosticsOnly || short {
             return .runtimeContract
+        }
+        // A short argument can coincide with a key or value required by a
+        // resource. Keep it visible for review only with exact file evidence.
+        if !diagnosticsOnly, short, section == "resourceKey" || section == "resourceValue",
+           origins.contains(where: { $0.role == .unchangedResource }) {
+            return .resourceFile
         }
         if origins.contains(where: { $0.role == .linkedObject }) { return .dependency }
         return diagnosticsOnly ? .diagnostic : .protectedLiteral

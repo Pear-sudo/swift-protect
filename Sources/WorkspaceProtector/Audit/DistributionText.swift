@@ -22,12 +22,8 @@ struct DistributionText {
     }
 
     func visitResource(_ observe: ObserveResource) throws -> String {
+        if try visitStructuredResource(observe) { return "structured" }
         let ext = (file.name as NSString).pathExtension.lowercased()
-        if let object = structured(ext) {
-            try visit(object, observe: observe)
-            return "structured"
-        }
-
         if ["json", "plist", "strings", "stringsdict", "xcprivacy", "actionsdata"].contains(ext) {
             try observe(file.name, "unparsedResource", .file)
         }
@@ -48,6 +44,15 @@ struct DistributionText {
             try observe(value, section, .byte(offset))
         }
         return "binaryStrings"
+    }
+
+    /// Returns false for files without decodable keys and values. The baseline
+    /// comparison only needs structured resources, so it can skip binary assets.
+    func visitStructuredResource(_ observe: ObserveResource) throws -> Bool {
+        let ext = (file.name as NSString).pathExtension.lowercased()
+        guard let object = structured(ext) else { return false }
+        try visit(object, observe: observe)
+        return true
     }
 
     private func structured(_ ext: String) -> Any? {

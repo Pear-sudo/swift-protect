@@ -41,8 +41,9 @@ struct SemanticAudit {
                 if let signal = AuditClassifier.resource(file.name) {
                     record(signal, file.name, file: file.name, section: "resourcePath", position: .file)
                 }
+                let unchanged = reference.sources.isUnchangedResource(file.name, digest: digest)
                 inspection = try DistributionText(file: file).visitResource { value, section, position in
-                    observe(value, file: file.name, section: section, position: position)
+                    observe(value, file: file.name, section: section, position: position, unchangedResource: unchanged)
                 }
             }
             let entry = AuditFile(path: file.name, scope: scope, size: file.bytes.count, sha256: digest,
@@ -78,7 +79,7 @@ struct SemanticAudit {
         }
 
         private mutating func observe(_ value: String, file: String, section: String, position: AuditPosition,
-                                      dependencies: [String]? = nil) {
+                                      dependencies: [String]? = nil, unchangedResource: Bool = false) {
             if section == "symbols" {
                 if let name = reference.originalName(in: value) {
                     record(.originalSymbol, name, file: file, section: section, position: position)
@@ -93,6 +94,9 @@ struct SemanticAudit {
             let digest = AuditDigest.of(value)
             var origins = reference.sources.matches(for: digest)
             if origins.isEmpty && AuditClassifier.generated(value) { return }
+            if unchangedResource, origins.contains(where: \.isLiteralArgument) {
+                origins.insert(SourceOrigin(.unchangedResource, "identical file at the same path before protection"))
+            }
             if let dependencies {
                 for name in dependencies { origins.insert(SourceOrigin(.linkedObject, name)) }
             }
@@ -102,7 +106,8 @@ struct SemanticAudit {
                 signal = .dependency
                 origins.insert(SourceOrigin(.additionalImage, "same SQL in this image and section before protection"))
             }
-            let preview = AuditClassifier.preview(value, signal: signal)
+            let protected = origins.contains { $0.role == .protectedString }
+            let preview = protected ? nil : AuditClassifier.preview(value, signal: signal)
             observations.record(signal, digest: digest, preview: preview, sources: origins,
                                 in: file, section: section, position: position)
         }
