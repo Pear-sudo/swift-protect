@@ -1,69 +1,87 @@
+import Foundation
 import IndexStore
 import SwiftSyntax
 
-/// A nested type can stop sharing a protocol's spelling when Swift can infer
-/// that type from a member of the same conformer.
+/// Swift can infer a nested type from a member of the same conformer. The
+/// index records both witnesses where the conformance is declared, even if
+/// the property or method is implemented in a different file.
 struct AssociatedTypeInference {
-    private struct Conformance: Hashable {
-        let nestedType: String
-        let associatedType: String
+    fileprivate struct Witness: Hashable {
+        let implementation: String
+        let requirement: String
     }
 
-    private var candidates: [Conformance: Set<String>] = [:]
+    private var membersByType: [Witness: Set<Witness>] = [:]
+    private var resultsByMember: [String: Set<String>] = [:]
 
-    /// Each compilation of the same source must supply its own evidence.
-    /// Never combine a type in one target with a property in another.
+    /// Every compilation of a conformance must agree on a member that can
+    /// establish the associated type. Match implementations by identity.
     mutating func include(_ record: Record) {
-        for (type, definition) in record.nestedTypes {
-            let requirements = record.requirementsReturning(type, on: definition.owner)
-            for associatedType in definition.requirements {
-                let conformance = Conformance(nestedType: type, associatedType: associatedType)
-                candidates[conformance, default: requirements].formIntersection(requirements)
+        resultsByMember.merge(record.resultsByMember) { $0.union($1) }
+        for conformance in record.conformances.values {
+            for type in conformance.types {
+                membersByType[type, default: conformance.members].formIntersection(conformance.members)
             }
         }
     }
 
-    /// Keep project protocols linked to their implementations. Only an
-    /// external requirement can prevent an otherwise eligible group rename.
+    /// Project protocols and their implementations still rename together.
+    /// An external protocol keeps its member name even when Swift can infer
+    /// the associated type. Other requirements on the type remain in force.
     func allowIndependentNames(in evidence: inout SemanticEvidence) throws {
-        let external = candidates.filter { conformance, requirements in
-            !requirements.isEmpty && evidence.declarations[conformance.associatedType] == nil
-                && evidence.declarations[conformance.nestedType] != nil
-                && evidence.repeatedDefinitions[conformance.nestedType] == nil
-        }
-        let identities = Set(external.keys.map(\.associatedType)).union(external.values.joined())
+        let candidates = candidatesForInference(in: evidence)
+        let identities = Set(candidates.keys.map(\.requirement)).union(candidates.values.joined())
         let signatures = try SwiftSymbols.signatures(for: identities)
 
-        for (conformance, requirements) in external {
-            guard let associated = signatures[conformance.associatedType],
+        for (type, requirements) in candidates {
+            guard let associated = signatures[type.requirement],
                   requirements.contains(where: { Self.returns(associated, signature: signatures[$0]) }) else { continue }
-            evidence.relationships[conformance.nestedType]?.remove(conformance.associatedType)
-            evidence.relationships[conformance.associatedType]?.remove(conformance.nestedType)
+            evidence.relationships[type.implementation]?.remove(type.requirement)
+            evidence.relationships[type.requirement]?.remove(type.implementation)
         }
     }
 
-    /// swift-demangle prints Self as A in protocol requirements. Match the
-    /// whole result and the declaring protocol. For example, a property
-    /// "Library.Catalog.entry : A.Item" can establish "Library.Catalog.Item".
+    private func candidatesForInference(in evidence: SemanticEvidence) -> [Witness: Set<String>] {
+        var candidates: [Witness: Set<String>] = [:]
+        for (type, members) in membersByType {
+            guard evidence.declarations[type.requirement] == nil,
+                  evidence.declarations[type.implementation] != nil,
+                  evidence.repeatedDefinitions[type.implementation] == nil else { continue }
+            for member in members where resultsByMember[member.implementation] == [type.implementation] {
+                guard evidence.declarations[member.implementation] != nil,
+                      evidence.repeatedDefinitions[member.implementation] == nil else { continue }
+                candidates[type, default: []].insert(member.requirement)
+            }
+        }
+        return candidates
+    }
+
+    /// swift-demangle prints Self as A in protocol requirements. For
+    /// "Library.Catalog.Item" the requirement must belong to Library.Catalog
+    /// and return exactly A.Item. Unknown signature formats keep the link.
     private static func returns(_ associatedType: String, signature: String?) -> Bool {
         guard let signature, let separator = associatedType.lastIndex(of: ".") else { return false }
         let owner = associatedType[...separator]
         let result = "A" + associatedType[separator...]
-        let member = signature.hasPrefix("static ") ? signature.dropFirst(7) : signature[...]
+        let member = signature.hasPrefix("static ") ? signature.dropFirst("static ".count) : signature[...]
         guard member.hasPrefix(owner) else { return false }
 
         let remainder = member.dropFirst(owner.count)
-        for suffix in [" : " + result, "() -> " + result] where remainder.hasSuffix(suffix) {
-            let name = remainder.dropLast(suffix.count)
-            return !name.isEmpty && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
-        }
-        return false
+        let name = remainder.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+        guard !name.isEmpty else { return false }
+        let declaration = remainder.dropFirst(name.count)
+        if declaration == " : " + result { return true }
+
+        let suffix = " -> " + result
+        guard declaration.hasPrefix("("), declaration.hasSuffix(suffix) else { return false }
+        let parameters = declaration.dropLast(suffix.count)
+        return !parameters.contains(" -> ")
     }
 
-    /// The index also marks references inside getter bodies and generic
-    /// arguments as contained by a member. Only a direct result qualifies.
+    /// Ignore references in getter bodies, function parameters and nested
+    /// generic arguments. Only a standalone result type can prove the match.
     static func isDirectResult(_ token: TokenSyntax) -> Bool {
-        guard let type = token.parent?.asProtocol((any TypeSyntaxProtocol).self) else { return false }
+        guard let type = token.parent else { return false }
         if let identifier = type.as(IdentifierTypeSyntax.self) {
             guard identifier.name == token, identifier.genericArgumentClause == nil else { return false }
         } else if let member = type.as(MemberTypeSyntax.self) {
@@ -78,58 +96,54 @@ struct AssociatedTypeInference {
     }
 
     struct Record {
-        fileprivate struct Definition {
-            let owner: String
-            let requirements: Set<String>
+        fileprivate struct Conformance {
+            var types = Set<Witness>()
+            var members = Set<Witness>()
         }
 
-        fileprivate private(set) var nestedTypes: [String: Definition] = [:]
-        private var members: [String: Definition] = [:]
-        private var returningMembers: [String: Set<String>] = [:]
+        fileprivate private(set) var conformances: [String: Conformance] = [:]
+        fileprivate private(set) var resultsByMember: [String: Set<String>] = [:]
 
         mutating func collect(_ occurrence: borrowing IndexStoreOccurrence, at site: SourceSite, source: SourceCatalog) {
-            if occurrence.roles.contains([.definition, .overrideOf]), !occurrence.roles.contains(.implicit) {
-                collectDefinition(occurrence)
+            if occurrence.roles.contains(.overrideOf) {
+                collectWitness(occurrence)
             } else if occurrence.roles.contains([.reference, .containedBy]), source.directResultTypes.contains(site) {
                 occurrence.relations.forEach { relation in
                     if relation.roles.contains(.containedBy) {
-                        returningMembers[occurrence.symbol.usr.string, default: []].insert(relation.symbol.usr.string)
+                        resultsByMember[relation.symbol.usr.string, default: []].insert(occurrence.symbol.usr.string)
                     }
                     return .continue
                 }
             }
         }
 
-        private mutating func collectDefinition(_ occurrence: borrowing IndexStoreOccurrence) {
-            let isType: Bool
-            switch occurrence.symbol.kind {
-            case .struct, .enum, .class: isType = true
-            case .instanceProperty, .staticProperty, .instanceMethod, .staticMethod: isType = false
-            default: return
-            }
+        private mutating func collectWitness(_ occurrence: borrowing IndexStoreOccurrence) {
+            // A member declared elsewhere appears as an implicit witness
+            // inside the declaration or extension introducing the conformance.
+            let ownerRole: IndexStoreSymbolRoles
+            if occurrence.roles.contains(.definition) { ownerRole = .childOf }
+            else if occurrence.roles.contains(.implicit) { ownerRole = .containedBy }
+            else { return }
 
-            var owner: String?
-            var requirements = Set<String>()
+            let owners = occurrence.relations.compactMap { relation in
+                relation.roles.contains(ownerRole) ? relation.symbol.usr.string : nil
+            }
+            guard owners.count == 1, let owner = owners.first else { return }
+            let symbol = occurrence.symbol
             occurrence.relations.forEach { relation in
-                if relation.roles.contains(.childOf) { owner = relation.symbol.usr.string }
-                if relation.roles.contains(.overrideOf), isType == (relation.symbol.subKind == .swiftAssociatedtype) {
-                    requirements.insert(relation.symbol.usr.string)
+                guard relation.roles.contains(.overrideOf) else { return .continue }
+                let witness = Witness(implementation: symbol.usr.string, requirement: relation.symbol.usr.string)
+                switch symbol.kind {
+                case .struct, .enum, .class:
+                    if relation.symbol.subKind == .swiftAssociatedtype {
+                        conformances[owner, default: Conformance()].types.insert(witness)
+                    }
+                case .instanceProperty, .staticProperty, .instanceMethod, .staticMethod:
+                    conformances[owner, default: Conformance()].members.insert(witness)
+                default: break
                 }
                 return .continue
             }
-            guard let owner, !requirements.isEmpty else { return }
-            let definition = Definition(owner: owner, requirements: requirements)
-            if isType { nestedTypes[occurrence.symbol.usr.string] = definition }
-            else { members[occurrence.symbol.usr.string] = definition }
-        }
-
-        fileprivate func requirementsReturning(_ type: String, on owner: String) -> Set<String> {
-            var requirements = Set<String>()
-            for usr in returningMembers[type] ?? [] {
-                guard let member = members[usr], member.owner == owner else { continue }
-                requirements.formUnion(member.requirements)
-            }
-            return requirements
         }
     }
 }
