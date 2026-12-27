@@ -66,13 +66,14 @@ enum ReleasePipeline {
             try inventory?.recordBaseline(in: Distribution(plan: build.plan, products: build.indexProducts))
         }
 
-        let files = try policy.concealSourceFilenames == true ? SourceFilenames.plan(for: build.discovery, in: copy, ids: ids) : nil
+        let files = try SourceFilePlan.plan(for: build.discovery, in: copy, removing: directories.configurationFiles,
+                                            ids: policy.concealSourceFilenames == true ? ids : nil)
         var diagnostics = logging.mapping
-        if let files { diagnostics.sourceFiles = files.originalsByAlias }
+        diagnostics.sourceFiles = files.originalsByAlias
         try ReleaseMapping.write(plan, diagnostics: diagnostics, auditSources: inventory,
                                  to: stage.output.appendingPathComponent(ReleaseMapping.filename))
         try catalog.apply(plan, literalEdits: edits, from: stage, to: copy)
-        try files?.apply()
+        try files.apply()
         let rewrite = Rewrite(names: plan, strings: policy.protectedStrings == nil ? nil : strings?.audit,
                               sources: inventory, diagnostics: diagnostics)
         return rewrite

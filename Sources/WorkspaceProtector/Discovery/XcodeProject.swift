@@ -221,30 +221,66 @@ struct XcodeProject {
 extension XcodeProject {
     /// Resolve file references against the original groups before moving files.
     /// A basename alone is ambiguous across targets and local packages.
-    static func renameSources(in url: URL, root: URL, filenames: SourceFilenames) throws {
+    static func updateSources(in url: URL, root: URL, plan: SourceFilePlan) throws {
         var sources = WorkspaceSources(root: root)
         let (project, contents, _) = try read(url, into: &sources)
         var updated = project.objects
-        for (id, file) in project.paths {
-            guard let alias = filenames.alias(for: file), let path = updated[id]?["path"] as? String else { continue }
-            updated[id]?["path"] = replacingFilename(in: path, with: alias)
-            if updated[id]?["name"] as? String == file.lastPathComponent { updated[id]?["name"] = alias }
-        }
-        for (id, folder) in project.synchronizedGroups {
-            for rule in project.objects[id]?["exceptions"] as? [String] ?? [] {
-                guard let members = updated[rule]?["membershipExceptions"] as? [String] else { continue }
-                updated[rule]?["membershipExceptions"] = members.map { path in
-                    guard let alias = filenames.alias(for: folder.appendingPathComponent(path)) else { return path }
-                    let replacement = replacingFilename(in: path, with: alias)
-                    return replacement
-                }
-            }
-        }
+        project.updateFileReferences(in: &updated, plan: plan)
+        project.updateSynchronizedFolders(in: &updated, plan: plan)
         guard !NSDictionary(dictionary: project.objects).isEqual(to: updated) else { return }
         var payload = contents
         payload["objects"] = updated
         let data = try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)
         try data.write(to: url.appendingPathComponent("project.pbxproj"), options: .atomic)
+    }
+
+    private func updateFileReferences(in updated: inout [String: Object], plan: SourceFilePlan) {
+        var removed = Set<String>()
+        for (id, file) in paths {
+            guard let change = plan.change(for: file), let path = objects[id]?["path"] as? String else { continue }
+            switch change {
+            case .remove:
+                removed.insert(id)
+            case .rename(let alias):
+                updated[id]?["path"] = Self.replacingFilename(in: path, with: alias)
+                if objects[id]?["name"] as? String == file.lastPathComponent { updated[id]?["name"] = alias }
+            }
+        }
+        if !removed.isEmpty { removeReferences(removed, from: &updated) }
+    }
+
+    /// A group contains file references, while each target's build phase
+    /// can have its own build file pointing to the same reference.
+    private func removeReferences(_ references: Set<String>, from updated: inout [String: Object]) {
+        let buildFiles = Set(objects.compactMap { id, item -> String? in
+            guard item["isa"] as? String == "PBXBuildFile", let file = item["fileRef"] as? String,
+                  references.contains(file) else { return nil }
+            return id
+        })
+        for (id, item) in objects {
+            if let children = item["children"] as? [String] {
+                updated[id]?["children"] = children.filter { !references.contains($0) }
+            }
+            if let files = item["files"] as? [String] {
+                updated[id]?["files"] = files.filter { !buildFiles.contains($0) }
+            }
+        }
+        for id in references.union(buildFiles) { updated.removeValue(forKey: id) }
+    }
+
+    private func updateSynchronizedFolders(in updated: inout [String: Object], plan: SourceFilePlan) {
+        for (id, folder) in synchronizedGroups {
+            for rule in objects[id]?["exceptions"] as? [String] ?? [] {
+                guard let members = objects[rule]?["membershipExceptions"] as? [String] else { continue }
+                updated[rule]?["membershipExceptions"] = members.compactMap { path -> String? in
+                    switch plan.change(for: folder.appendingPathComponent(path)) {
+                    case .remove: return nil
+                    case .rename(let name): return Self.replacingFilename(in: path, with: name)
+                    case nil: return path
+                    }
+                }
+            }
+        }
     }
 
     private static func replacingFilename(in path: String, with name: String) -> String {
