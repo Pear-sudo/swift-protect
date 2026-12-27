@@ -36,7 +36,6 @@ struct SourceCatalog {
     private(set) var calls = SourceCalls()
     private(set) var tupleResults = TupleResultLabels()
     private(set) var fileScopedDeclarations: Set<SourceSite> = []
-    private(set) var assertedFileScopedReferences: Set<SourceSite> = []
     private(set) var callableScopes: [SourceSite: SourceExtent] = [:]
     private(set) var fieldsInFileScopedTypes: Set<SourceSite> = []
     private(set) var possibleGeneratedStorage: Set<SourceSite> = []
@@ -217,13 +216,8 @@ struct SourceCatalog {
         if declarationName != nil && DeclarationPolicy.mayGenerateStorage(for: token) {
             possibleGeneratedStorage.insert(site)
         }
-        if declarationName != nil {
-            if DeclarationPolicy.isFileScoped(token.parent) {
-                fileScopedDeclarations.insert(site)
-            } else if strictCandidates == nil, DeclarationPolicy.hasFileScopedReferences(token) {
-                assertedFileScopedReferences.insert(site)
-                fileScopedDeclarations.insert(site)
-            }
+        if declarationName != nil, DeclarationPolicy.isFileScoped(token.parent) {
+            fileScopedDeclarations.insert(site)
         }
         if declarationName == .storedMemberwiseParameter, DeclarationPolicy.hasFileScopedMemberwiseInitializer(token) {
             fieldsInFileScopedTypes.insert(site)

@@ -132,20 +132,9 @@ struct CompilerIndex {
         if source.strictCandidates == nil {
             let memberwise = evidence.memberwiseInitializers
             memberwise.linkRequiredLabels(in: &evidence, source: source)
-            try checkFileScopeAssertions(in: source, using: evidence)
             evidence.separateShorthandReads(in: source)
         }
         return evidence
-    }
-
-    private func checkFileScopeAssertions(in source: SourceCatalog, using evidence: SemanticEvidence) throws {
-        for site in source.assertedFileScopedReferences {
-            for usr in evidence.bindings[site] ?? [] where evidence.declarations[usr]?.definition == site {
-                if let use = evidence.sites[usr]?.first(where: { $0.file != site.file }) {
-                    throw Failure("@FileScopedReferences at \(site) conflicts with an indexed use at \(use).")
-                }
-            }
-        }
     }
 
     private func collect(_ providers: [CompilationRecords.Provider], source: SourceCatalog,

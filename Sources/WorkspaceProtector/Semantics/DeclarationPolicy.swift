@@ -160,16 +160,6 @@ enum DeclarationPolicy {
         return .identifier
     }
 
-    /// The marker belongs to the declaration itself. An annotation on a type
-    /// makes no claim about where its members are used.
-    static func hasFileScopedReferences(_ token: TokenSyntax) -> Bool {
-        guard let parent = token.parent else { return false }
-        if let binding = parent.parent?.as(PatternBindingSyntax.self), let variable = binding.parent?.parent {
-            return attributes(of: variable).contains("FileScopedReferences")
-        }
-        return attributes(of: parent).contains("FileScopedReferences")
-    }
-
     /// A macro can emit a fixed method name while omitting all its default arguments.
     static func preservesOnlyFunctionName(at token: TokenSyntax) -> Bool {
         guard let function = token.parent?.as(FunctionDeclSyntax.self), function.name == token else { return false }

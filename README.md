@@ -137,10 +137,9 @@ For a few names that must stay the same across all modules, you can also use the
 | `@PreserveName` on a property or method | The property or method name and any argument labels. Mark methods and static properties individually. |
 | `@PreserveName(recursive: false)` on a function | Only the function name. The protector can rename argument labels. |
 
-Two annotations allow more names to change when you know something the compiler index cannot tell the protector.
+If you used `@FileScopedReferences` in an earlier version, remove it. The protector now checks what each use refers to. For example, sorting a dictionary by `$0.key` no longer prevents the protector from renaming a property called `key` on your own type. If a use remains ambiguous, the protector keeps the name and lists the locations in `retained-names.json`.
 
-- Use `@FileScopedReferences` only if every use of the declaration is in the same file. Protection stops if the compiler identifies a use in another file.
-- Use `@InferredAssociatedType` on a nested type when Swift can infer the associated type after renaming. For example, `Identifiable` can infer the type from the declaration of `id`.
+Use `@InferredAssociatedType` on a nested type when Swift can infer the associated type after renaming. For example, `Identifiable` can infer the type from the declaration of `id`.
 
 ### Protect individual strings
 

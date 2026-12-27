@@ -29,12 +29,6 @@ public macro PreserveMemberNames() = #externalMacro(module: "SwiftProtectPlugin"
 @attached(peer)
 public macro InferredAssociatedType() = #externalMacro(module: "SwiftProtectPlugin", type: "DeclarationMarker")
 
-/// Use only when every reference to this declaration is in this file.
-/// The protector can then ignore ambiguous uses of the same name in other
-/// files. If the compiler confirms a reference in another file, protection fails.
-@attached(peer)
-public macro FileScopedReferences() = #externalMacro(module: "SwiftProtectPlugin", type: "DeclarationMarker")
-
 /// Use when a macro generates code that refers to this declaration by name.
 /// For example, if the protector renames `Record`, it also updates
 /// `TokenSyntax.identifier("Record")` in the macro implementation.
