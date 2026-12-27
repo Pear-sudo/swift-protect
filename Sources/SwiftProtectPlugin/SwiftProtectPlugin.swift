@@ -5,7 +5,20 @@ import SwiftSyntaxMacros
 
 @main
 struct SwiftProtectPlugin: CompilerPlugin {
-    let providingMacros: [Macro.Type] = [DeclarationMarker.self, LiteralArgumentMarker.self, StringMarker.self]
+    let providingMacros: [Macro.Type] = [DeclarationMarker.self, LiteralArgumentMarker.self, DirectoryMarker.self, StringMarker.self]
+}
+
+struct DirectoryMarker: DeclarationMacro {
+    static func expansion(
+        of node: some FreestandingMacroExpansionSyntax,
+        in context: some MacroExpansionContext
+    ) throws -> [DeclSyntax] {
+        guard context.lexicalContext.isEmpty else {
+            throw MacroExpansionErrorMessage("Put #protectDirectory at the top level of a dedicated Swift file.")
+        }
+        _ = try DirectoryOptions.read(node)
+        return []
+    }
 }
 
 struct LiteralArgumentMarker: PeerMacro {

@@ -54,6 +54,21 @@ public macro ProtectLiteralArgument(_ parameter: String? = nil) = #externalMacro
 @attached(peer)
 public macro ProtectDiagnostic(_ parameter: String? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "LiteralArgumentMarker")
 
+/// Configures this folder and its subfolders. Put the macro in a dedicated
+/// Swift file, such as `_protect_Migration.swift`, with only imports and comments.
+/// The protector removes that file from the protected copy.
+///
+///     #protectDirectory(cacheDecryptedStrings: false)
+///
+/// By default, the app decrypts each protected string once and reuses it.
+/// Pass `false` to decrypt it on each access. A subfolder can pass `true`
+/// to start caching again. Omitted settings are inherited.
+///
+/// Write `true` or `false` directly. This setting leaves the choice of
+/// which strings to protect unchanged.
+@freestanding(declaration)
+public macro protectDirectory(cacheDecryptedStrings: Bool? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "DirectoryMarker")
+
 // swift-protect: string-markers
 /// Tells the protector to hide the text of a string literal in the compiled app.
 /// For example, in `#protectString("Hello, \(name)")`, the protector hides
