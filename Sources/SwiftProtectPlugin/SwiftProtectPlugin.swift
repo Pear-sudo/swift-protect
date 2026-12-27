@@ -5,7 +5,33 @@ import SwiftSyntaxMacros
 
 @main
 struct SwiftProtectPlugin: CompilerPlugin {
-    let providingMacros: [Macro.Type] = [DeclarationMarker.self, LiteralArgumentMarker.self, DirectoryMarker.self, StringMarker.self]
+    let providingMacros: [Macro.Type] = [
+        DeclarationMarker.self, LiteralArgumentMarker.self, DirectoryMarker.self,
+        MacroMarker.self, PreservedLog.self, StringMarker.self,
+    ]
+}
+
+struct MacroMarker: PeerMacro {
+    static func expansion(
+        of node: AttributeSyntax,
+        providingPeersOf declaration: some DeclSyntaxProtocol,
+        in context: some MacroExpansionContext
+    ) throws -> [DeclSyntax] {
+        _ = try MacroProtection.read(node, on: declaration)
+        return []
+    }
+}
+
+struct PreservedLog: ExpressionMacro {
+    static func expansion(
+        of node: some FreestandingMacroExpansionSyntax,
+        in context: some MacroExpansionContext
+    ) throws -> ExprSyntax {
+        guard let call = node.arguments.first?.expression, call.is(FunctionCallExprSyntax.self) else {
+            throw MacroExpansionErrorMessage("Wrap a direct logging call in #preserveLog.")
+        }
+        return call
+    }
 }
 
 struct DirectoryMarker: DeclarationMacro {

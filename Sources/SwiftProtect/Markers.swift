@@ -69,7 +69,31 @@ public macro ProtectDiagnostic(_ parameter: String? = nil) = #externalMacro(modu
 @freestanding(declaration)
 public macro protectDirectory(cacheDecryptedStrings: Bool? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "DirectoryMarker")
 
-// swift-protect: string-markers
+/// Marks the declaration macro that creates a logger. The protector replaces
+/// the subsystem and category at each call with IDs from the private mapping.
+/// The macro implementation must support the SwiftProtect logging format.
+@attached(peer)
+public macro ProtectLogger() = #externalMacro(module: "SwiftProtectPlugin", type: "MacroMarker")
+
+/// Marks a macro that logs a message using the SwiftProtect logging format.
+/// Other macros using the same implementation inherit this setting.
+///
+/// For a shorthand such as `#warn("...")`, use
+/// `@ProtectLogMessage(level: "warning")` to record the full level in the
+/// mapping. Otherwise the protector uses the level argument or the macro name.
+@attached(peer)
+public macro ProtectLogMessage(level: String? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "MacroMarker")
+
+/// Apply to a macro that reads its arguments as source text. The protector
+/// keeps the names and literals in those arguments so the text stays intact.
+@attached(peer)
+public macro PreserveArgumentSource() = #externalMacro(module: "SwiftProtectPlugin", type: "MacroMarker")
+
+/// Leaves one direct logging call readable, for example `#preserveLog(print("Ready"))`.
+/// The enclosed call still runs normally.
+@freestanding(expression)
+public macro preserveLog<Result>(_ call: Result) -> Result = #externalMacro(module: "SwiftProtectPlugin", type: "PreservedLog")
+
 /// Tells the protector to hide the text of a string literal in the compiled app.
 /// For example, in `#protectString("Hello, \(name)")`, the protector hides
 /// `"Hello, "`. The app still inserts the value of `name` at runtime.
