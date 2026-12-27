@@ -3,7 +3,6 @@ import SwiftSyntax
 /// How a declaration's spelling participates in a source edit.
 enum DeclarationName: Equatable {
     case identifier
-    case inferredAssociatedType
     case implicitStringRawValue
     case parameterKeepingLabel
     case storedMemberwiseParameter
@@ -104,10 +103,6 @@ enum DeclarationPolicy {
                 || declaration.is(AssociatedTypeDeclSyntax.self) || declaration.is(MacroDeclSyntax.self)
                 || declaration.is(TypeAliasDeclSyntax.self) else { return nil }
         if let reason = preservationReason(on: declaration) { return .preserved(reason) }
-        if isConcreteType, declaration.parent?.is(MemberBlockItemSyntax.self) == true,
-           attributes(of: declaration).contains("InferredAssociatedType") {
-            return .inferredAssociatedType
-        }
         return .identifier
     }
 

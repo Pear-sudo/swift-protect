@@ -20,15 +20,6 @@ public macro PreserveName(recursive: Bool = true) = #externalMacro(module: "Swif
 @attached(peer)
 public macro PreserveMemberNames() = #externalMacro(module: "SwiftProtectPlugin", type: "DeclarationMarker")
 
-/// Allows the protector to rename a nested type used to satisfy a protocol's
-/// associated type. Use only if Swift can infer the type after renaming.
-///
-/// For example, if a type conforms to `Identifiable` and declares `var id: ID`,
-/// Swift can infer the associated type from the type of `id`. The nested
-/// type does not need to be named `ID`.
-@attached(peer)
-public macro InferredAssociatedType() = #externalMacro(module: "SwiftProtectPlugin", type: "DeclarationMarker")
-
 /// Use when a macro generates code that refers to this declaration by name.
 /// For example, if the protector renames `Record`, it also updates
 /// `TokenSyntax.identifier("Record")` in the macro implementation.

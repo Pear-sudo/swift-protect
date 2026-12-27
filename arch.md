@@ -57,7 +57,11 @@ This uses the existing index. Reading a type-checked syntax tree would require r
 
 ### Declarations with more than one role
 
-The compiler can assign multiple roles to one source token. A shorthand optional binding reads the previous value and introduces a new local. When the index identifies both declarations, the planner can assign them different names and write an explicit initializer. A concrete type marked `@InferredAssociatedType` can satisfy its associated type through a separate witness. The protector releases only that associated-type relationship and the verified build checks inference.
+The compiler can assign multiple roles to one source token. A shorthand optional binding reads the previous value and introduces a new local. When the index identifies both declarations, the planner can assign them different names and write an explicit initializer.
+
+An external protocol can require a type named `Item` and a property `var entry: Item`. If the conforming type declares a nested `Item` and uses it as the type of `entry`, Swift can infer the associated type even after the nested type is renamed. The property must keep its name. A reference to `Item` inside the getter would tell us nothing about the property's type.
+
+`AssociatedTypeInference` checks each conformance separately. SwiftSyntax identifies direct property types and method results. The index identifies the exact declarations and the requirements they satisfy. The protector asks `swift-demangle` for the candidate requirement signatures in one batch and checks that the same protocol requires that associated type as the result. Every compilation of the declaration must supply the evidence. A second protocol can still require the original spelling. Protocols being transformed with the app keep their ordinary linked renames.
 
 When a project macro writes a name such as `TokenSyntax.identifier("Record")`, renaming the type alone would break the generated code. `@MacroInput` lets the protector update the declaration and that literal together. `@MacroInputCases` does the same for every case of an enum.
 

@@ -139,7 +139,7 @@ For a few names that must stay the same across all modules, you can also use the
 
 If you used `@FileScopedReferences` in an earlier version, remove it. The protector now checks what each use refers to. For example, sorting a dictionary by `$0.key` no longer prevents the protector from renaming a property called `key` on your own type. If a use remains ambiguous, the protector keeps the name and lists the locations in `retained-names.json`.
 
-Use `@InferredAssociatedType` on a nested type when Swift can infer the associated type after renaming. For example, `Identifiable` can infer the type from the declaration of `id`.
+If you used `@InferredAssociatedType`, remove it. The protector now checks whether Swift can infer the type after a rename. For example, in a type that conforms to `Identifiable`, the property `var id: ID` must still be called `id`. The nested type can have a different name because Swift uses the declared type of `id` to work out what `ID` means. If the protector cannot establish that connection, it keeps the name.
 
 ### Protect individual strings
 
