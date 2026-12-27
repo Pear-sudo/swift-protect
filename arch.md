@@ -6,6 +6,10 @@ The `swift-protect` executable performs the transformation on macOS. It reads Xc
 
 Apps can import `SwiftProtect` to use [source annotations](README.md#add-the-optional-swiftprotect-macros). Swift runs `SwiftProtectPlugin` on the build machine. The attached macros add no declarations, and the string macros return their arguments. Only the CLI rewrites the app's source. This keeps an ordinary Xcode build useful for debugging.
 
+When the app uses a local copy of this repository, discovery checks the package name, library, compiler plug-in and executable reported by SwiftPM. The checkout directory can have any name. SwiftPM reports which targets belong to the library. Those targets appear as `buildDependency` in the inventory. Xcode can compile them, but the protector excludes them from renaming, string selection, filename changes and the list of app products to verify.
+
+Each release keeps the local package manifest and the exact Swift sources of the library and its build dependencies. SwiftPM checks the directories of all targets declared in the manifest, so the copy contains empty source placeholders for the unused targets. It contains no CLI implementation, tests or vendored IndexStore code.
+
 ## Release scope
 
 One rename plan spans all owned Swift modules. Public declarations can change spelling when all consumers compile against the transformed sources. A separately distributed binary client needs its public names preserved.
@@ -29,7 +33,7 @@ The cache is private to an output parent and a canonical input workspace or proj
 
 Xcode recreates the archive intermediates on each run. For archives the protector enables `COMPILATION_CACHE_ENABLE_CACHING` so supported toolchains can reuse compilation results for unchanged inputs, including package dependencies. Xcode still creates a new archive and the protector checks that archive on every run.
 
-The index records the target graph, build settings files, package pins and toolchain in a fingerprint. A changed context or interrupted indexing pass invalidates compilation state. For an ordinary Swift edit the protector compares source digests, updates timestamps on changed files in the staged copy and rejects old index units for those files. It validates module and file coverage on every run. Xcode decides which individual compilation tasks can be reused.
+The index records the target graph, build settings files, package pins and toolchain in a fingerprint. It also includes the contents of local SwiftProtect sources because changing a macro can change the code generated for an unchanged caller. A changed context or interrupted indexing pass invalidates compilation state. For an ordinary Swift edit the protector compares source digests, updates timestamps on changed files in the staged copy and rejects old index units for those files. It validates module and file coverage on every run. Xcode decides which individual compilation tasks can be reused.
 
 ## From compiler records to source edits
 

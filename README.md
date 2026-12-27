@@ -91,7 +91,7 @@ The index covers the selected build variants. Files used only by test targets ar
 
 ### Add the optional SwiftProtect macros
 
-You can protect an app without adding a dependency to it. Add `SwiftProtect` when you want to mark individual declarations or strings in your source. Use a Git dependency so Xcode keeps the protector's own source outside the workspace being rewritten.
+You can protect an app without adding a dependency to it. Add `SwiftProtect` when you want to mark individual declarations or strings in your source.
 
 1. In Xcode, choose **File → Add Package Dependencies** and enter `https://github.com/Pear-sudo/swift-protect.git`.
 2. Choose a release that includes the **SwiftProtect** library. Add that product to each target where you use the macros. The `swift-protect` executable runs separately on your Mac.
@@ -111,7 +111,19 @@ let lookupKey = #protectString("preferences.current")
 let publicLabel = #preserveString("Appearance")
 ```
 
-In an ordinary Xcode build, the annotations leave declarations and string values unchanged. Run `swift-protect protect` to apply them to a separate copy. The CLI and library can be installed independently. Use versions from the same release.
+In an ordinary Xcode build, the annotations leave declarations and string values unchanged. Run `swift-protect protect` to apply them to a separate copy. Use the CLI and library from the same release or local checkout.
+
+### Try local changes before publishing
+
+To build an app against unpublished macros, add the local `swift-protect` folder in Xcode or point your package at it. For example, if the two packages share a parent directory, use `.package(path: "../swift-protect")` in `dependencies` and `.product(name: "SwiftProtect", package: "swift-protect")` in the target. The package identifier follows the local folder name.
+
+From the protector repository, run the CLI from the same checkout. Adjust the paths to match your workspace.
+
+```sh
+swift run -c release swift-protect protect ../MyApp/MyApp.xcworkspace --source-root .. -o ../Protected
+```
+
+`swift run` rebuilds the CLI when needed. Xcode builds the local macros. The protected copy includes the macro sources unchanged so you can reopen it after the local package changes. Other local packages still receive the usual protection. Look for `buildDependency` in `discovery.json` to see which targets were kept unchanged.
 
 ### Preserve a name
 
