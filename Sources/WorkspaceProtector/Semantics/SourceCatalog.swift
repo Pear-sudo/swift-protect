@@ -174,7 +174,6 @@ struct SourceCatalog {
     private mutating func collectLookupContext(_ token: TokenSyntax, at site: SourceSite,
                                                locations converter: SourceLocationConverter) {
         lexicalBindings.collect(token, at: site, locations: converter)
-        if AssociatedTypeInference.isDirectResult(token) { directResultTypes.insert(site) }
         if let member = token.parent?.as(MemberTypeSyntax.self), member.name == token,
            let base = member.baseType.as(IdentifierTypeSyntax.self)?.name {
             let location = converter.location(for: base.positionAfterSkippingLeadingTrivia)
@@ -212,6 +211,10 @@ struct SourceCatalog {
             functionsKeepingBaseName.insert(site)
         }
         declarations[site] = declarationName
+        if declarationName != nil, strictCandidates == nil, let result = AssociatedTypeInference.resultType(of: token) {
+            let position = converter.location(for: result.positionAfterSkippingLeadingTrivia)
+            directResultTypes.insert(SourceSite(file: site.file, line: position.line, column: position.column))
+        }
         if declarationName != nil, let scope = DeclarationPolicy.enclosingCallable(of: token) {
             callableScopes[site] = SourceExtent(scope, locations: converter)
         }

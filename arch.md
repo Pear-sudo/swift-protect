@@ -61,7 +61,9 @@ The compiler can assign multiple roles to one source token. A shorthand optional
 
 An external protocol can require a type named `Item` and a property `var entry: Item`. If the conforming type declares a nested `Item` and uses it as the type of `entry`, Swift can infer the associated type even after the nested type is renamed. The property must keep its name. A reference to `Item` inside the getter would tell us nothing about the property's type.
 
-`AssociatedTypeInference` checks each conformance separately. SwiftSyntax identifies direct property types and method results. The index identifies the exact declarations and the requirements they satisfy. The protector asks `swift-demangle` for the candidate requirement signatures in one batch and checks that the same protocol requires that associated type as the result. Every compilation of the declaration must supply the evidence. A second protocol can still require the original spelling. Protocols being transformed with the app keep their ordinary linked renames.
+`AssociatedTypeInference` checks each conformance separately. SwiftSyntax identifies a direct property type, a constructor such as `let entry = Item()`, or a method's return type. The index connects those types to the protocol requirements, even when an extension implements the member in a separate file. Every compilation of the conformance must agree on a member that supplies the type.
+
+The protector asks `swift-demangle` for the candidate requirement signatures in one batch. It checks that the same protocol requires that exact associated type as the result. A wrapped result such as `[Item]`, an unrecognized signature, or another protocol that still requires the name can prevent a rename. When the protector owns the protocol too, the protocol and its implementations continue to share a replacement name.
 
 When a project macro writes a name such as `TokenSyntax.identifier("Record")`, renaming the type alone would break the generated code. `@MacroInput` lets the protector update the declaration and that literal together. `@MacroInputCases` does the same for every case of an enum.
 

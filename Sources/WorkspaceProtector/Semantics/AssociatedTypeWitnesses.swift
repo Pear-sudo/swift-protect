@@ -1,13 +1,17 @@
 import IndexStore
 
-/// A generic parameter can satisfy an associated type by name. The index
-/// describes the protocol and parameter but can omit the witness relation.
+/// Decides which declarations must share a name with an associated type.
 struct AssociatedTypeWitnesses {
+    private var inference = AssociatedTypeInference()
     private var protocolsByType: [String: Set<String>] = [:]
     private var requirementsByProtocol: [String: Set<String>] = [:]
     private var parametersByType: [String: Set<String>] = [:]
 
-    mutating func collect(_ occurrence: borrowing IndexStoreOccurrence) {
+    mutating func collect(_ occurrence: borrowing IndexStoreOccurrence, at site: SourceSite,
+                          record: String, source: SourceCatalog) {
+        if source.strictCandidates == nil {
+            inference.collect(occurrence, at: site, record: record, source: source)
+        }
         let symbol = occurrence.symbol
         if symbol.kind == .protocol {
             occurrence.relations.forEach { relation in
@@ -32,7 +36,9 @@ struct AssociatedTypeWitnesses {
         }
     }
 
-    func link(in evidence: inout SemanticEvidence, source: SourceCatalog) {
+    func link(in evidence: inout SemanticEvidence, source: SourceCatalog) throws {
+        // Swift can omit the relationship when a generic parameter satisfies
+        // an associated type by name.
         for (owner, parameters) in parametersByType {
             for requirement in requirements(of: owner) {
                 guard let name = evidence.declarations[requirement]?.spelling else { continue }
@@ -44,6 +50,7 @@ struct AssociatedTypeWitnesses {
         }
         guard source.strictCandidates == nil else { return }
         bindInheritedNames(in: &evidence, source: source)
+        try inference.allowIndependentNames(in: &evidence)
     }
 
     /// References to a primary associated type inherited by a refining protocol

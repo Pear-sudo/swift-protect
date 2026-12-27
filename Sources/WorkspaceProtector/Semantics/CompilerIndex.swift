@@ -34,7 +34,6 @@ struct SemanticEvidence {
     var tupleReads: Set<SourceSite> = []
     var tupleLabels: [SourceSite: [TupleResultLabels.Label]] = [:]
     var witnesses = AssociatedTypeWitnesses()
-    var associatedTypeInference = AssociatedTypeInference()
     var calls = CompiledCalls()
     var generatedReferences: Set<String> = []
     var implicitMacroReferences: [SourceSite: Set<String>] = [:]
@@ -109,11 +108,9 @@ struct CompilerIndex {
         }
         source.repeatedCalls.bind(in: &evidence)
         let witnesses = evidence.witnesses
-        witnesses.link(in: &evidence, source: source)
+        try witnesses.link(in: &evidence, source: source)
         bindMacroImplementations(in: source, evidence: &evidence)
         if source.strictCandidates == nil {
-            let inference = evidence.associatedTypeInference
-            try inference.allowIndependentNames(in: &evidence)
             source.lexicalBindings.bind(in: &evidence, source: source)
             bindMemberwiseArguments(in: source, evidence: &evidence)
             source.tupleResults.resolve(in: &evidence, source: source)
@@ -171,12 +168,10 @@ struct CompilerIndex {
     private func collectBindings(in provider: CompilationRecords.Provider, role: ModuleRole, source: SourceCatalog,
                                  evidence: inout SemanticEvidence, calls: inout [SourceSite: Set<CompiledCalls.Reference>]) throws -> Set<SourceSite> {
         let record = try records.record(for: provider)
-        var inference = AssociatedTypeInference.Record()
         var boundSites: Set<SourceSite> = []
         record.occurrences.forEach { occurrence in
             let site = SourceSite(file: provider.path, line: occurrence.position.line, column: occurrence.position.column)
-            evidence.witnesses.collect(occurrence)
-            if source.strictCandidates == nil { inference.collect(occurrence, at: site, source: source) }
+            evidence.witnesses.collect(occurrence, at: site, record: provider.recordName, source: source)
             if let reference = CompiledCalls.reference(from: occurrence) {
                 calls[site, default: []].insert(reference)
             }
@@ -190,7 +185,6 @@ struct CompilerIndex {
             }
             return .continue
         }
-        evidence.associatedTypeInference.include(inference)
         return boundSites
     }
 
