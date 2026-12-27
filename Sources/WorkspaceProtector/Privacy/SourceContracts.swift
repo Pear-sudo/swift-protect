@@ -38,9 +38,9 @@ struct SourceAnnotations {
             let site = Self.site(of: name, file: file, locations: locations)
             attributes.append(Annotation(site: site, attribute: attribute, locations: locations))
         } else if let macro = token.parent?.asProtocol((any FreestandingMacroExpansionSyntax).self),
-                  !macro.arguments.isEmpty {
+                  !macro.arguments.isEmpty || macro.trailingClosure != nil {
             let site = Self.site(of: macro.macroName, file: file, locations: locations)
-            invocations[macro.macroName.text, default: [:]][site] = SourceExtent(macro.arguments, locations: locations)
+            invocations[macro.macroName.text, default: [:]][site] = SourceExtent(argumentsOf: macro, locations: locations)
         }
     }
 
@@ -56,18 +56,7 @@ struct SourceAnnotations {
                 throw Failure("\(site.file):\(site.line): \(error)")
             }
         }
-        for name in configuredSourceMacros.union(contracts.sourceDeclarations.keys) {
-            let marked = contracts.sourceDeclarations[name, default: []]
-            for (site, arguments) in invocations[name] ?? [:] {
-                // Inactive branches lack compiler bindings. Preserve the text
-                // there too, unless Swift establishes a different overload.
-                if !configuredSourceMacros.contains(name), let identities = evidence.bindings[site],
-                   identities.compactMap({ evidence.declarations[$0]?.definition }).allSatisfy({ !marked.contains($0) }) {
-                    continue
-                }
-                contracts.preserveSource(arguments, in: site.file)
-            }
-        }
+        contracts.bindSourceArguments(invocations, configured: configuredSourceMacros, using: evidence)
         return contracts
     }
 
@@ -106,7 +95,7 @@ struct SourceContracts {
     private(set) var markerEdits: [String: LiteralEdits] = [:]
     private var logging = LoggingPolicy.Declarations()
     private var markedMacros = Set<SourceSite>()
-    fileprivate private(set) var sourceDeclarations: [String: Set<SourceSite>] = [:]
+    private var sourceDeclarations: [String: Set<SourceSite>] = [:]
     private var sourceArguments: [String: [SourceExtent]] = [:]
 
     fileprivate mutating func record(_ role: MacroProtection, for name: String, at site: SourceSite,
@@ -135,8 +124,20 @@ struct SourceContracts {
         arguments[site, default: [:]][label] = .literalArgument
     }
 
-    fileprivate mutating func preserveSource(_ arguments: SourceExtent, in file: String) {
-        sourceArguments[file, default: []].append(arguments)
+    fileprivate mutating func bindSourceArguments(_ invocations: [String: [SourceSite: SourceExtent]],
+                                                 configured: Set<String>, using evidence: SemanticEvidence) {
+        for name in configured.union(sourceDeclarations.keys) {
+            let marked = sourceDeclarations[name, default: []]
+            for (site, arguments) in invocations[name] ?? [:] {
+                // Inactive branches lack compiler bindings. Preserve the text
+                // there too, unless Swift establishes a different overload.
+                if !configured.contains(name), let identities = evidence.bindings[site] {
+                    let definitions = identities.compactMap { evidence.declarations[$0]?.definition }
+                    guard !marked.isDisjoint(with: definitions) else { continue }
+                }
+                sourceArguments[site.file, default: []].append(arguments)
+            }
+        }
     }
 
     func preservesSource(at site: SourceSite) -> Bool {

@@ -55,7 +55,7 @@ enum ReleasePipeline {
         let ids = DiagnosticIDs(seed: namingSeed)
         let loggingPolicy = try evidence.contracts.loggingPolicy(configured: policy.protectedLogging)
         var logging = ProtectedLogging(ids: ids, policy: loggingPolicy)
-        try logging.collect(in: stage, identifiers: catalog.macroIdentifiers, evidence: evidence)
+        try logging.collect(in: stage, catalog: catalog, evidence: evidence)
         try writeJSON(logging.report, to: stage.output.appendingPathComponent("logging.json"))
         let pending = logging.report.unprotected.count
         if pending > 0 { print("Unchanged logging arguments (\(pending)). See logging.json.") }

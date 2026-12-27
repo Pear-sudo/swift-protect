@@ -16,8 +16,8 @@ struct ProtectedLogging {
         self.policy = policy
     }
 
-    mutating func collect(in stage: StagedRelease, identifiers: MacroIdentifiers, evidence: SemanticEvidence) throws {
-        let roles = try policy?.roles(in: identifiers, evidence: evidence) ?? [:]
+    mutating func collect(in stage: StagedRelease, catalog: SourceCatalog, evidence: SemanticEvidence) throws {
+        let roles = try policy?.roles(in: catalog, evidence: evidence) ?? [:]
         for file in stage.swiftFiles {
             let indexedPath = file.canonical.path
             guard evidence.modulesByPath[indexedPath]?.isEmpty == false else { continue }
@@ -30,9 +30,9 @@ struct ProtectedLogging {
                 guard token.tokenKind == .leftParen || token.tokenKind == .pound else { continue }
                 let position = locations.location(for: token.positionAfterSkippingLeadingTrivia)
                 let indexed = SourceSite(file: indexedPath, line: position.line, column: position.column)
-                guard !evidence.contracts.preservesSource(at: indexed) else { continue }
                 if token.tokenKind == .leftParen, let call = token.parent?.as(FunctionCallExprSyntax.self) {
                     try policy?.checkCall(call, in: path)
+                    guard !evidence.contracts.preservesSource(at: indexed) else { continue }
                     if try preservesLog(call, file: indexedPath, locations: locations, evidence: evidence) {
                         report.preservedCalls += 1
                         continue
@@ -40,9 +40,12 @@ struct ProtectedLogging {
                     let changes = try directEdits(call, file: indexedPath, locations: locations, calls: evidence.calls)
                     if !changes.isEmpty { edits[indexedPath, default: LiteralEdits()].replacements += changes }
                 }
-                guard token.tokenKind == .pound,
+                guard !roles.isEmpty, token.tokenKind == .pound,
                       let macro = token.parent?.asProtocol((any FreestandingMacroExpansionSyntax).self),
-                      let role = roles[macro.macroName.text] else { continue }
+                      !evidence.contracts.preservesSource(at: indexed) else { continue }
+                let name = locations.location(for: macro.macroName.positionAfterSkippingLeadingTrivia)
+                let nameSite = SourceSite(file: indexedPath, line: name.line, column: name.column)
+                guard let role = roles[nameSite] else { continue }
 
                 let site = SourceSite(file: path, line: position.line, column: position.column)
                 let changes: [SourceEdit]
@@ -104,8 +107,8 @@ struct ProtectedLogging {
             throw Failure("Unsupported logging message at \(site.file):\(site.line).")
         }
 
-        let name = explicitLevel ?? macro.macroName.text
-        let level = policy?.levelAliases?[name] ?? name
+        let name = macro.macroName.text
+        let level = explicitLevel ?? policy?.levelAliases?[name] ?? name
         let template = LiteralTemplate(literal: literal)
         let id = try registerEvent(at: site, level: level, parts: template.parts())
         report.macroEvents += 1

@@ -58,20 +58,43 @@ struct LoggingPolicy: Decodable {
 
     enum Role { case logger, message }
 
-    func roles(in identifiers: MacroIdentifiers, evidence: SemanticEvidence) throws -> [String: Role] {
-        var roles: [String: Role] = [:]
-        for (name, declarations) in identifiers.implementations {
+    func roles(in catalog: SourceCatalog, evidence: SemanticEvidence) throws -> [SourceSite: Role] {
+        var roles: [SourceSite: Role] = [:]
+        for (name, declarations) in catalog.macroIdentifiers.implementations {
             let owned = declarations.filter { evidence.modulesByPath[$0.key.file]?.isEmpty == false }
-            let implementations = Set(owned.values)
-            let logger = implementations.contains(loggerImplementation)
-            guard logger || implementations.contains(messageImplementation) else { continue }
-            guard implementations.count == 1 else { throw Failure("Ambiguous logging macro #\(name).") }
-            roles[name] = logger ? .logger : .message
+            guard owned.values.contains(loggerImplementation) || owned.values.contains(messageImplementation) else { continue }
+            for site in catalog.macroUses[name] ?? [] {
+                let choices = possibleRoles(at: site, declarations: owned, evidence: evidence)
+                guard choices.contains(.logger) || choices.contains(.message) else { continue }
+                guard choices.count == 1 else { throw Failure("Ambiguous logging macro #\(name) at \(site.file):\(site.line).") }
+                roles[site] = choices.contains(.logger) ? .logger : .message
+            }
         }
         guard roles.values.contains(.logger), roles.values.contains(.message) else {
-            throw Failure("Missing indexed logger or message implementation. Check protectedLogging.")
+            throw Failure("Missing logger or message calls. Check the logging annotations or protectedLogging settings.")
         }
         return roles
+    }
+
+    /// Inactive branches have no binding. All declarations with this name
+    /// must then agree. A known external call keeps its own behavior.
+    private func possibleRoles(at site: SourceSite, declarations: [SourceSite: String],
+                               evidence: SemanticEvidence) -> Set<Role?> {
+        guard let identities = evidence.bindings[site] else { return Set(declarations.values.map(role)) }
+        let roles = identities.map { usr -> Role? in
+            guard let declaration = evidence.declarations[usr],
+                  let implementation = declarations[declaration.definition] else { return nil }
+            return role(of: implementation)
+        }
+        return Set(roles)
+    }
+
+    private func role(of implementation: String) -> Role? {
+        switch implementation {
+        case loggerImplementation: .logger
+        case messageImplementation: .message
+        default: nil
+        }
     }
 
     func checkCall(_ call: FunctionCallExprSyntax, in file: String) throws {

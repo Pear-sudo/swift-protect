@@ -6,8 +6,17 @@ struct SourceExtent {
     let endColumn: Int
 
     init(_ syntax: some SyntaxProtocol, locations: SourceLocationConverter) {
-        let start = locations.location(for: syntax.positionAfterSkippingLeadingTrivia)
-        let end = locations.location(for: syntax.endPositionBeforeTrailingTrivia)
+        self.init(from: syntax.positionAfterSkippingLeadingTrivia, to: syntax.endPositionBeforeTrailingTrivia, locations: locations)
+    }
+
+    /// Include trailing closures without fixing the name of the macro itself.
+    init(argumentsOf macro: some FreestandingMacroExpansionSyntax, locations: SourceLocationConverter) {
+        self.init(from: macro.macroName.endPositionBeforeTrailingTrivia, to: macro.endPositionBeforeTrailingTrivia, locations: locations)
+    }
+
+    private init(from first: AbsolutePosition, to afterLast: AbsolutePosition, locations: SourceLocationConverter) {
+        let start = locations.location(for: first)
+        let end = locations.location(for: afterLast)
         lines = start.line...end.line
         startColumn = start.column
         endColumn = end.column
