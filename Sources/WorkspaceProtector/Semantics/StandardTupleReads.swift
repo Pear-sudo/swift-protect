@@ -22,8 +22,7 @@ struct StandardTupleReads {
         case known(Tuple)
         case property(SourceSite)
         case parameter(SourceSite)
-        case inputElement(SourceSite)
-        case resultElement(SourceSite)
+        case call(SourceSite, ElementUse)
         case collection(SourceSite)
     }
 
@@ -38,7 +37,7 @@ struct StandardTupleReads {
     private var parameters: [SourceSite: Origin] = [:]
 
     mutating func collect(_ token: TokenSyntax, at site: SourceSite, locations: SourceLocationConverter) {
-        let context = Context(file: site.file, locations: locations)
+        let context = SourceContext(file: site.file, locations: locations)
         if let pattern = token.parent?.as(IdentifierPatternSyntax.self) {
             constants[site] = context.inferredConstant(pattern)
         }
@@ -82,34 +81,12 @@ struct StandardTupleReads {
                 return .durationComponents
             case .parameter(let site): pending = Self.binding(at: site, in: parameters, using: evidence)
             case .collection(let site): pending = Self.binding(at: site, in: constants, using: evidence)
-            case .inputElement(let site): pending = inputElement(at: site, calls: evidence.calls)
-            case .resultElement(let site): pending = resultElement(at: site, calls: evidence.calls)
+            case .call(let site, let use):
+                let operation = SequenceOperation.resolve(at: site, input: sequenceInputs[site], using: evidence)
+                pending = operation?.origin(for: use)
             }
         }
         return nil
-    }
-
-    private func inputElement(at site: SourceSite, calls: CompiledCalls) -> Origin? {
-        switch Operation(at: site, calls: calls) {
-        case .transform, .preserveElements:
-            switch calls.receiverType(at: site) {
-            case "s:SD": return .known(.dictionaryEntry)
-            case "s:s18EnumeratedSequenceV": return .known(.enumeratedElement)
-            case "s:Sa": return sequenceInputs[site]
-            default: return nil
-            }
-        case .forEachView: return sequenceInputs[site]
-        default: return nil
-        }
-    }
-
-    private func resultElement(at site: SourceSite, calls: CompiledCalls) -> Origin? {
-        switch Operation(at: site, calls: calls) {
-        case .enumerate: return .known(.enumeratedElement)
-        case .preserveElements: return .inputElement(site)
-        case .array: return sequenceInputs[site]
-        default: return nil
-        }
     }
 
     private static func binding(at site: SourceSite, in origins: [SourceSite: Origin], using evidence: SemanticEvidence) -> Origin? {
@@ -118,29 +95,65 @@ struct StandardTupleReads {
         return origins[declaration.definition]
     }
 
-    /// Restrict type propagation to compiler identities with known semantics.
-    /// User-defined overloads with the same method name are not evidence.
-    private enum Operation {
-        case transform, preserveElements, enumerate, array, forEachView
+    private enum ElementUse: Hashable {
+        case closure(parameters: Int)
+        case result
+    }
 
-        init?(at site: SourceSite, calls: CompiledCalls) {
-            guard let targets = calls.targets(of: .named(site)), targets.count == 1, let target = targets.first else { return nil }
-            switch target {
-            case .function(let usr):
-                if usr.hasPrefix("s:STsE10enumerated") { self = .enumerate }
-                else if usr.hasPrefix("s:STsE6sorted") || usr.hasPrefix("s:STsE6filter") { self = .preserveElements }
-                else if usr.hasPrefix("s:STsE3map") || usr.hasPrefix("s:SlsE3map")
-                        || usr.hasPrefix("s:STsE7forEach") || usr.hasPrefix("s:STsE10compactMap") { self = .transform }
-                else { return nil }
+    /// The number of parameters matters. In sorted { a, b in ... }, both
+    /// parameters are whole elements. In map { a, b in ... }, neither is.
+    private enum SequenceOperation {
+        case consume(Origin)
+        case sort(Origin)
+        case filter(Origin)
+        case produce(Origin)
+
+        func origin(for use: ElementUse) -> Origin? {
+            switch (self, use) {
+            case (.consume(let element), .closure(1)), (.filter(let element), .closure(1)),
+                 (.sort(let element), .closure(2)):
+                return element
+            case (.filter(let element), .result), (.sort(let element), .result), (.produce(let element), .result):
+                return element
+            default: return nil
+            }
+        }
+
+        /// Match compiler identities, since a project can supply an unrelated
+        /// overload with the same spelling.
+        static func resolve(at site: SourceSite, input: Origin?, using evidence: SemanticEvidence) -> Self? {
+            guard let reference = evidence.calls.unanimousReference(at: site) else { return nil }
+            switch reference.target {
             case .initializer(let usr):
-                if usr.hasPrefix("s:SaySayxGqd__c") { self = .array }
-                else if usr.hasPrefix("s:7SwiftUI7ForEachV_2id") { self = .forEachView }
-                else { return nil }
+                if evidence.bindings[site] == ["s:SD"] { return .produce(.known(.dictionaryEntry)) }
+                guard let input else { return nil }
+                if usr.hasPrefix("s:SaySayxGqd__c") { return .produce(input) }
+                if usr.hasPrefix("s:7SwiftUI7ForEachV_2id") { return .consume(input) }
+            case .function(let usr):
+                if usr.hasPrefix("s:STsE10enumerated") { return .produce(.known(.enumeratedElement)) }
+                // Dictionary implements filter directly, so there is no
+                // protocol extension receiver in its index record.
+                if usr.hasPrefix("s:SD6filterySD") { return .filter(.known(.dictionaryEntry)) }
+                guard let element = receiverElement(reference.receiver, input: input) else { return nil }
+                if usr.hasPrefix("s:STsE6sorted") { return .sort(element) }
+                if usr.hasPrefix("s:STsE6filter") || usr.hasPrefix("s:s14_ArrayProtocolPsE6filter") { return .filter(element) }
+                if usr.hasPrefix("s:STsE3map") || usr.hasPrefix("s:SlsE3map")
+                    || usr.hasPrefix("s:STsE7forEach") || usr.hasPrefix("s:STsE10compactMap") { return .consume(element) }
+            }
+            return nil
+        }
+
+        private static func receiverElement(_ receiver: String?, input: Origin?) -> Origin? {
+            switch receiver {
+            case "s:SD": .known(.dictionaryEntry)
+            case "s:s18EnumeratedSequenceV": .known(.enumeratedElement)
+            case "s:Sa": input
+            default: nil
             }
         }
     }
 
-    private struct Context {
+    private struct SourceContext {
         let file: String
         let locations: SourceLocationConverter
 
@@ -165,11 +178,11 @@ struct StandardTupleReads {
             return elements(of: input)
         }
 
-        func elements(of expression: ExprSyntax) -> Origin? {
+        private func elements(of expression: ExprSyntax) -> Origin? {
             if let reference = expression.as(DeclReferenceExprSyntax.self) { return .collection(site(reference.baseName)) }
             guard let call = expression.as(FunctionCallExprSyntax.self),
                   let name = ArgumentCallee.calleeName(call.calledExpression) else { return nil }
-            return .resultElement(site(name))
+            return .call(site(name), .result)
         }
 
         func projectedValue(at token: TokenSyntax) -> Origin? {
@@ -183,25 +196,36 @@ struct StandardTupleReads {
         }
 
         func closureInput(of token: TokenSyntax) -> Origin? {
-            var ancestor = token.parent
-            while let node = ancestor, !node.is(ClosureExprSyntax.self) { ancestor = node.parent }
-            guard let closure = ancestor?.as(ClosureExprSyntax.self) else { return nil }
-            // Destructuring a tuple into several closure parameters gives each
-            // parameter a component, rather than the tuple itself.
-            if let clause = closure.signature?.parameterClause {
-                guard case .simpleInput(let parameters) = clause, parameters.count == 1,
-                      parameters.first?.name == token else { return nil }
-            }
+            guard let closure = enclosingClosure(of: token) else { return nil }
             let argument = closure.parent?.as(LabeledExprSyntax.self)
             let call = closure.parent?.as(FunctionCallExprSyntax.self) ?? argument?.parent?.parent?.as(FunctionCallExprSyntax.self)
-            guard let method = call?.calledExpression.as(MemberAccessExprSyntax.self) else { return nil }
-            let input = Origin.inputElement(site(method.declName.baseName))
+            guard let call, let name = ArgumentCallee.calleeName(call.calledExpression),
+                  let count = parameterCount(of: closure, containing: token) else { return nil }
+            let input = Origin.call(site(name), .closure(parameters: count))
             return input
+        }
+
+        private func enclosingClosure(of token: TokenSyntax) -> ClosureExprSyntax? {
+            var ancestor = token.parent
+            while let node = ancestor, !node.is(ClosureExprSyntax.self) { ancestor = node.parent }
+            return ancestor?.as(ClosureExprSyntax.self)
+        }
+
+        private func parameterCount(of closure: ClosureExprSyntax, containing token: TokenSyntax) -> Int? {
+            if let clause = closure.signature?.parameterClause {
+                guard case .simpleInput(let parameters) = clause,
+                      parameters.contains(where: { $0.name == token }) else { return nil }
+                return parameters.count
+            }
+            let usesSecondParameter = closure.statements.tokens(viewMode: .sourceAccurate).contains {
+                $0.text == "$1" && enclosingClosure(of: $0) == closure
+            }
+            return usesSecondParameter ? 2 : 1
         }
 
         /// Only the first component reads the sequence element. In \.value.name
         /// the second lookup belongs to the value stored in the tuple.
-        func keyPathInput(at token: TokenSyntax) -> Origin? {
+        private func keyPathInput(at token: TokenSyntax) -> Origin? {
             guard let property = token.parent?.parent?.as(KeyPathPropertyComponentSyntax.self),
                   let component = property.parent?.as(KeyPathComponentSyntax.self),
                   let path = component.parent?.parent?.as(KeyPathExprSyntax.self),
@@ -209,7 +233,7 @@ struct StandardTupleReads {
                   let argument = path.parent?.as(LabeledExprSyntax.self),
                   let call = argument.parent?.parent?.as(FunctionCallExprSyntax.self),
                   let name = ArgumentCallee.calleeName(call.calledExpression) else { return nil }
-            return .inputElement(site(name))
+            return .call(site(name), .closure(parameters: 1))
         }
     }
 }

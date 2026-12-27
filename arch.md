@@ -47,7 +47,15 @@ An attached macro expands again during the transformed build. Use `@PreserveName
 
 The compiler only indexes active conditional compilation branches. When all branches contain the same simple call with reference arguments and exactly one branch resolves to an owned function, `RepeatedConditionalCalls` can apply its bindings to an unbound copy. Distinct calls, declarations and closures do not qualify.
 
-Swift gives a property an identity in the index, but it can omit the label of a tuple element. For example, in `let pairs = dictionary.sorted { $0.key < $1.key }`, the index identifies both the call to `sorted` and the dictionary it operates on. That tells `StandardTupleReads` that both `key` labels belong to dictionary entries. Sorting keeps the same elements, so the same reasoning applies to `pairs.map(\.key)`. The result of `map` can have a different element type, so the inference stops there. `TupleResultLabels` separates these fixed labels from labels declared in the project. An unrecognized use still blocks a potentially conflicting rename.
+### Tuple labels
+
+Swift gives a property an identity in the index, but it can omit the label of a tuple element. Consider `let pairs = dictionary.sorted { $0.key < $1.key }`. The index identifies both the call to `sorted` and the dictionary it operates on. That tells `StandardTupleReads` that both `key` labels belong to dictionary entries. Sorting keeps the same elements, so the same reasoning applies to `pairs.map(\.key)`. The result of `map` can have a different element type, so the inference stops there.
+
+`CompiledCalls` supplies this evidence only when every compilation of the file agrees on the method and receiver. `TupleResultLabels` separates these fixed labels from labels declared in the project. An unknown method or a disagreement between targets leaves the use unresolved and blocks a potentially conflicting rename.
+
+This uses the existing index. Reading a type-checked syntax tree would require running the compiler again with the original build arguments and interpreting a dump format that can change between Swift versions.
+
+### Declarations with more than one role
 
 The compiler can assign multiple roles to one source token. A shorthand optional binding reads the previous value and introduces a new local. When the index identifies both declarations, the planner can assign them different names and write an explicit initializer. A concrete type marked `@InferredAssociatedType` can satisfy its associated type through a separate witness. The protector releases only that associated-type relationship and the verified build checks inference.
 

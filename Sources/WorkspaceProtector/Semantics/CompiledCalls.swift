@@ -52,8 +52,21 @@ struct CompiledCalls {
         let receiver: String?
     }
 
-    private var targets: [SourceSite: Set<Target>] = [:]
-    private var receivers: [SourceSite: String] = [:]
+    /// Some callers only need the set of possible callees. Inferring the
+    /// element of a collection also requires agreement on the receiver.
+    private enum Resolution {
+        case unanimous(Reference)
+        case targetsOnly(Set<Target>)
+
+        var targets: Set<Target> {
+            switch self {
+            case .unanimous(let reference): [reference.target]
+            case .targetsOnly(let targets): targets
+            }
+        }
+    }
+
+    private var resolutions: [SourceSite: Resolution] = [:]
     private(set) var declarations: [String: Set<SourceSite>] = [:]
 
     /// A preserved initializer still accepts annotated arguments. Index its
@@ -104,19 +117,22 @@ struct CompiledCalls {
                       conditionalRegions.contains(where: { $0.contains(site) }) else { continue }
             }
             let references = Set(resolved.flatMap { $0.1[site] ?? [] })
-            targets[site] = Set(references.map(\.target))
-            if resolved.count == compilations.count, references.count == 1 {
-                receivers[site] = references.first?.receiver
+            if resolved.count == compilations.count, references.count == 1, let reference = references.first {
+                resolutions[site] = .unanimous(reference)
+            } else {
+                resolutions[site] = .targetsOnly(Set(references.map(\.target)))
             }
         }
     }
 
-    func receiverType(at site: SourceSite) -> String? {
-        receivers[site]
+    func unanimousReference(at site: SourceSite) -> Reference? {
+        guard case .unanimous(let reference) = resolutions[site] else { return nil }
+        return reference
     }
 
     mutating func recordEquivalentCall(at copy: SourceSite, to original: SourceSite) {
-        targets[copy] = targets[original]
+        guard let resolution = resolutions[original] else { return }
+        resolutions[copy] = .targetsOnly(resolution.targets)
     }
 
     /// Only a unanimous compiler binding can select a library API or an annotated parameter.
@@ -124,7 +140,7 @@ struct CompiledCalls {
         guard let name = ArgumentCallee.calleeName(call.calledExpression) else { return nil }
         let position = locations.location(for: name.positionAfterSkippingLeadingTrivia)
         let site = SourceSite(file: file, line: position.line, column: position.column)
-        guard let matches = targets[site], matches.count == 1, let target = matches.first else { return nil }
+        guard let matches = resolutions[site]?.targets, matches.count == 1, let target = matches.first else { return nil }
         switch target {
         case .function(let usr), .initializer(let usr): return usr
         }
@@ -134,7 +150,7 @@ struct CompiledCalls {
         switch callee {
         case .unknown: return nil
         case .otherSyntax: return []
-        case .named(let site): return targets[site]
+        case .named(let site): return resolutions[site]?.targets
         }
     }
 }
