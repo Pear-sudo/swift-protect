@@ -7,7 +7,7 @@ struct MachOImage {
         let section: String
         let bytes: Range<Int>
 
-        var isRuntimeName: Bool {
+        static func isRuntimeName(_ section: String) -> Bool {
             ["__objc_methname", "__objc_classname", "__swift5_reflstr"].contains(section)
         }
     }

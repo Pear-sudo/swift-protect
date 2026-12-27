@@ -32,13 +32,13 @@ struct StringInspection: Encodable {
         let bytes = try Data(contentsOf: product.executable, options: .mappedIfSafe)
         let sql = bytes.withUnsafeBytes { findSQL(in: $0) }
         var inspection = Self(product: product.path, remainingSQL: sql)
-        var origin = DiagnosticStringOrigin(product: product, ownedModules: modules)
+        var origin = StringMatchOrigin(product: product, ownedModules: modules)
         for (text, indices) in protectedParts {
             let offsets = find(text, in: bytes)
             guard !offsets.isEmpty else { continue }
             let occurrences = offsets.map { LiteralMatch(offset: $0, literalIndices: indices) }
-            if indices.allSatisfy({ literals[$0].selection == .diagnostic }) {
-                try inspection.recordDiagnostic(occurrences, text: text, in: bytes, origin: &origin)
+            if indices.allSatisfy({ literals[$0].selection.allowsIndependentOrigin }) {
+                try inspection.classifyMatches(occurrences, text: text, in: bytes, origin: &origin)
             } else {
                 inspection.remainingProtectedText += occurrences
             }
@@ -49,8 +49,8 @@ struct StringInspection: Encodable {
         return inspection
     }
 
-    private mutating func recordDiagnostic(_ occurrences: [LiteralMatch], text: Data, in bytes: Data,
-                                           origin: inout DiagnosticStringOrigin) throws {
+    private mutating func classifyMatches(_ occurrences: [LiteralMatch], text: Data, in bytes: Data,
+                                          origin: inout StringMatchOrigin) throws {
         if text.count < Self.minimumFragmentBytes {
             for match in occurrences {
                 let range = match.offset..<(match.offset + text.count)

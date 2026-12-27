@@ -5,16 +5,16 @@ import SwiftSyntaxMacros
 
 @main
 struct SwiftProtectPlugin: CompilerPlugin {
-    let providingMacros: [Macro.Type] = [DeclarationMarker.self, DiagnosticMarker.self, StringMarker.self]
+    let providingMacros: [Macro.Type] = [DeclarationMarker.self, LiteralArgumentMarker.self, StringMarker.self]
 }
 
-struct DiagnosticMarker: PeerMacro {
+struct LiteralArgumentMarker: PeerMacro {
     static func expansion(
         of node: AttributeSyntax,
         providingPeersOf declaration: some DeclSyntaxProtocol,
         in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
-        _ = try ProtectedParameter.diagnostic(node, on: declaration)
+        _ = try ProtectedParameter.resolve(node, on: declaration)
         return []
     }
 }

@@ -7,7 +7,7 @@ package struct ProtectedParameter {
     package let declarationName: TokenSyntax
     package let argumentLabel: String
 
-    package static func diagnostic(_ attribute: AttributeSyntax, on declaration: some SyntaxProtocol) throws -> Self {
+    package static func resolve(_ attribute: AttributeSyntax, on declaration: some SyntaxProtocol) throws -> Self {
         let name = try parameterName(in: attribute)
         let parameter = try resolve(named: name, on: declaration)
         return parameter
@@ -23,7 +23,7 @@ package struct ProtectedParameter {
             declarationName = initializer.initKeyword
             parameters = Array(initializer.signature.parameterClause.parameters)
         } else {
-            throw InvalidParameter("Apply @ProtectDiagnostic to a function or initializer.")
+            throw InvalidParameter("Apply @ProtectLiteralArgument to a function or initializer.")
         }
 
         let parameter = try selectParameter(named: name, in: parameters)
@@ -36,7 +36,7 @@ package struct ProtectedParameter {
         let label = spelling(of: parameter.firstName)
         if label == "_" {
             guard parameter == parameters.first else {
-                throw InvalidParameter("An unlabeled diagnostic parameter must be the first parameter.")
+                throw InvalidParameter("Only the first parameter can be protected without an argument label.")
             }
         } else if parameters.filter({ spelling(of: $0.firstName) == label }).count != 1 {
             throw InvalidParameter("The argument label '\(label)' must identify a single parameter.")
@@ -49,7 +49,7 @@ package struct ProtectedParameter {
               let argument = arguments.first else { return nil }
         guard arguments.count == 1, let literal = argument.expression.as(StringLiteralExprSyntax.self),
               let name = literal.representedLiteralValue, !name.isEmpty, name != "_" else {
-            throw InvalidParameter("Write the parameter's local name as a string literal, for example @ProtectDiagnostic(\"message\").")
+            throw InvalidParameter("Write the parameter's local name as a string literal, for example @ProtectLiteralArgument(\"key\").")
         }
         return name
     }
@@ -71,10 +71,10 @@ package struct ProtectedParameter {
 
         let strings = parameters.filter(isString)
         guard let parameter = strings.first else {
-            throw InvalidParameter("@ProtectDiagnostic requires a String or String? parameter.")
+            throw InvalidParameter("@ProtectLiteralArgument requires a String or String? parameter.")
         }
         guard strings.count == 1 else {
-            throw InvalidParameter("Several parameters take strings. Specify which one to protect, for example @ProtectDiagnostic(\"message\").")
+            throw InvalidParameter("Several parameters take strings. Specify which one to protect, for example @ProtectLiteralArgument(\"key\").")
         }
         return parameter
     }

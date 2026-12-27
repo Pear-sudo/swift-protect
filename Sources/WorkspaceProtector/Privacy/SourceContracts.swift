@@ -14,21 +14,23 @@ struct SourceContracts {
     private var onDemandDirectories: Set<String> = []
     private(set) var preservedLogs: Set<SourceSite> = []
     private var arguments: [SourceSite: [String: LiteralSelection]] = [:]
-    private var diagnosticMarkers: [SourceSite: (attribute: AttributeSyntax, locations: SourceLocationConverter)] = [:]
+    // Projects pinned to SwiftProtect 0.3 still use the original spelling.
+    private static let argumentMarkerNames = ["ProtectLiteralArgument", "ProtectDiagnostic"]
+    private var argumentMarkers: [SourceSite: (attribute: AttributeSyntax, locations: SourceLocationConverter)] = [:]
 
     static func read(in stage: StagedRelease, productionSources: Set<String>) throws -> Self {
         var contracts = Self()
         for path in productionSources.sorted() {
             let file = stage.source.appendingPathComponent(path)
             let source = try String(contentsOf: file, encoding: .utf8)
-            guard source.contains("// swift-protect:") || source.contains("ProtectDiagnostic") else { continue }
+            guard source.contains("// swift-protect:") || argumentMarkerNames.contains(where: source.contains) else { continue }
             let tree = Parser.parse(source: source)
             let locations = SourceLocationConverter(fileName: path, tree: tree)
             for token in tree.tokens(viewMode: .sourceAccurate) {
                 if token.tokenKind == .atSign, let attribute = token.parent?.as(AttributeSyntax.self),
-                   let name = attribute.attributeName.lastToken(viewMode: .sourceAccurate), name.text == "ProtectDiagnostic" {
+                   let name = attribute.attributeName.lastToken(viewMode: .sourceAccurate), argumentMarkerNames.contains(name.text) {
                     let site = Self.site(of: name, file: file.canonical.path, locations: locations)
-                    contracts.diagnosticMarkers[site] = (attribute, locations)
+                    contracts.argumentMarkers[site] = (attribute, locations)
                 }
                 for piece in token.leadingTrivia {
                     guard case .lineComment(let text) = piece, text.hasPrefix("// swift-protect:") else { continue }
@@ -81,16 +83,16 @@ struct SourceContracts {
     /// the same spelling cannot change which strings we protect.
     func resolveArguments(using evidence: SemanticEvidence, edits: inout [String: LiteralEdits]) throws -> [SourceSite: [String: LiteralSelection]] {
         var selections = arguments
-        for (marker, syntax) in diagnosticMarkers {
+        for (marker, syntax) in argumentMarkers {
             guard try evidence.isSwiftProtectMarker(at: marker) else { continue }
             let attribute = syntax.attribute
             guard let declaration = attribute.parent?.parent else { throw Failure("Missing declaration at \(marker).") }
-            let parameter = try ProtectedParameter.diagnostic(attribute, on: declaration)
+            let parameter = try ProtectedParameter.resolve(attribute, on: declaration)
             let site = Self.site(of: parameter.declarationName, file: marker.file, locations: syntax.locations)
             guard selections[site]?[parameter.argumentLabel] == nil else {
                 throw Failure("Duplicate protection for the same parameter at \(marker.file):\(marker.line).")
             }
-            selections[site, default: [:]][parameter.argumentLabel] = .diagnostic
+            selections[site, default: [:]][parameter.argumentLabel] = .literalArgument
             edits[marker.file, default: LiteralEdits()].replacements.append(Self.removeMarker(attribute))
         }
         return selections

@@ -48,19 +48,26 @@ public macro MacroInput() = #externalMacro(module: "SwiftProtectPlugin", type: "
 @attached(peer)
 public macro MacroInputCases() = #externalMacro(module: "SwiftProtectPlugin", type: "DeclarationMarker")
 
-/// Tells swift-protect to hide the fixed text in string literals passed to
-/// a diagnostic parameter. The function still receives the original message.
+/// Protects string literals passed directly to one parameter of a function
+/// or initializer. The value received at runtime stays the same.
 ///
-/// Use `@ProtectDiagnostic` if the function or initializer has just one
-/// `String` or `String?` parameter. Otherwise, give its name inside the function.
+/// Use `@ProtectLiteralArgument` when there is only one `String` or `String?`
+/// parameter. If there are several, give the name used inside the function.
 ///
-///     @ProtectDiagnostic("message")
-///     func report(_ message: String, category: String) { ... }
+///     @ProtectLiteralArgument("key")
+///     func lookup(forKey key: String, fallback: String) -> String { ... }
 ///
-/// The selected parameter must have a unique argument label or be the first
-/// parameter if unlabeled. This does not hide values written to a log at runtime.
+/// In `lookup(forKey: "welcome.\(language)", fallback: "Hello")`, the protector
+/// hides only `"welcome."`. It leaves `language` and `"Hello"` alone. If the caller
+/// passes a variable, the protector does not trace it back to its assignment.
+///
+/// The argument label must be unique. An unlabeled parameter must come first.
 @attached(peer)
-public macro ProtectDiagnostic(_ parameter: String? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "DiagnosticMarker")
+public macro ProtectLiteralArgument(_ parameter: String? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "LiteralArgumentMarker")
+
+@available(*, deprecated, renamed: "ProtectLiteralArgument")
+@attached(peer)
+public macro ProtectDiagnostic(_ parameter: String? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "LiteralArgumentMarker")
 
 // swift-protect: string-markers
 /// Tells the protector to hide the text of a string literal in the compiled app.

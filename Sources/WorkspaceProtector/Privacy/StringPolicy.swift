@@ -55,15 +55,21 @@ struct StringPolicy: Decodable {
 }
 
 enum LiteralSelection: String, Encodable {
-    case sqlStatement, sqlFragment, diagnostic, migrationIdentifier, configuredArgument, explicitProtection
+    case sqlStatement, sqlFragment, diagnostic, migrationIdentifier, configuredArgument, literalArgument, explicitProtection
     case explicitPreservation, protectedLogging, compileTime, localized, customLiteral, macroInput, noStaticText, outsidePolicy
 
     var isProtected: Bool {
         switch self {
-        case .sqlStatement, .sqlFragment, .diagnostic, .migrationIdentifier, .configuredArgument, .explicitProtection: true
+        case .sqlStatement, .sqlFragment, .diagnostic, .migrationIdentifier, .configuredArgument, .literalArgument, .explicitProtection: true
         case .explicitPreservation, .protectedLogging, .compileTime, .localized, .customLiteral, .macroInput,
              .noStaticText, .outsidePolicy: false
         }
+    }
+
+    /// A general-purpose function may receive a word that also appears in a
+    /// runtime name or a dependency. Require evidence for each such occurrence.
+    var allowsIndependentOrigin: Bool {
+        self == .diagnostic || self == .literalArgument
     }
 }
 

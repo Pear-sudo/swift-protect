@@ -17,20 +17,29 @@ enum AuditClassifier {
     }
 
     static func classify(_ value: String, section: String, origins: Set<SourceOrigin>) -> AuditSignal? {
-        let metadata = ["__objc_methname", "__objc_classname", "__swift5_reflstr"].contains(section)
         if section == "unparsedResource" { return .resourceFile }
         if origins.contains(where: { $0.role == .logMessage }) { return .logTemplate }
-        if let protected = origins.first(where: { $0.role == .protectedString }) {
-            if protected.reason == LiteralSelection.diagnostic.rawValue &&
-                !origins.contains(where: { $0.role == .protectedString && $0.reason != protected.reason }) {
-                return metadata ? .runtimeContract : .diagnostic
-            }
-            return .protectedLiteral
+        if origins.contains(where: { $0.role == .protectedString }) {
+            return protectedMatch(value, section: section, origins: origins)
         }
         if origins.contains(where: { $0.reason == LiteralSelection.explicitPreservation.rawValue }) { return .runtimeContract }
         if let content = recognizedContent(value) { return content }
         if let source = roleSignal(origins) { return source }
         return structuralSignal(value, section: section, origins: origins)
+    }
+
+    /// If the same text was selected by several rules, the strictest one wins.
+    private static func protectedMatch(_ value: String, section: String, origins: Set<SourceOrigin>) -> AuditSignal {
+        let protections = origins.filter { $0.role == .protectedString }
+        guard protections.allSatisfy({ LiteralSelection(rawValue: $0.reason)?.allowsIndependentOrigin == true }) else {
+            return .protectedLiteral
+        }
+        let diagnosticsOnly = protections.allSatisfy { $0.reason == LiteralSelection.diagnostic.rawValue }
+        if MachOImage.Region.isRuntimeName(section), diagnosticsOnly || value.utf8.count < StringInspection.minimumFragmentBytes {
+            return .runtimeContract
+        }
+        if origins.contains(where: { $0.role == .linkedObject }) { return .dependency }
+        return diagnosticsOnly ? .diagnostic : .protectedLiteral
     }
 
     private static func recognizedContent(_ text: String) -> AuditSignal? {

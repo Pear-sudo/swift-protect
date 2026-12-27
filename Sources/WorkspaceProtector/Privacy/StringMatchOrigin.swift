@@ -1,9 +1,8 @@
 import Foundation
 
-/// A diagnostic can have the same spelling as runtime metadata or a message
-/// compiled into a linked package. Require evidence from this product before
-/// attributing a match to either source.
-struct DiagnosticStringOrigin {
+/// Check whether the bytes at a match belong to a runtime name or to a
+/// linked dependency that the protector could not rewrite.
+struct StringMatchOrigin {
     private let product: BuiltProduct
     private let ownedModules: Set<String>
     private var metadataRanges: [Range<Int>]?
@@ -22,7 +21,7 @@ struct DiagnosticStringOrigin {
     private func readMetadataRanges(in bytes: Data) throws -> [Range<Int>] {
         let file = BinaryContents(bytes: bytes, name: product.executable.lastPathComponent)
         let image = try MachOImage.read(file)
-        let ranges = image?.regions.filter(\.isRuntimeName).map(\.bytes) ?? []
+        let ranges = image?.regions.filter { MachOImage.Region.isRuntimeName($0.section) }.map(\.bytes) ?? []
         return ranges
     }
 

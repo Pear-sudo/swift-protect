@@ -93,11 +93,10 @@ struct SemanticAudit {
             let digest = AuditDigest.of(value)
             var origins = reference.sources.matches(for: digest)
             if origins.isEmpty && AuditClassifier.generated(value) { return }
-            guard var signal = AuditClassifier.classify(value, section: section, origins: origins) else { return }
-            if signal == .diagnostic, let dependencies {
-                signal = .dependency
+            if let dependencies {
                 for name in dependencies { origins.insert(SourceOrigin(.linkedObject, name)) }
             }
+            guard var signal = AuditClassifier.classify(value, section: section, origins: origins) else { return }
             if signal == .protectedLiteral, let count = baselineSQL[section + "/" + digest], count > 0 {
                 baselineSQL[section + "/" + digest] = count - 1
                 signal = .dependency
