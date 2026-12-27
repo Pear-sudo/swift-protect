@@ -20,10 +20,19 @@ public macro PreserveName(recursive: Bool = true) = #externalMacro(module: "Swif
 @attached(peer)
 public macro PreserveMemberNames() = #externalMacro(module: "SwiftProtectPlugin", type: "DeclarationMarker")
 
-/// Use when a macro generates code that refers to this declaration by name.
-/// For example, if the protector renames `Record`, it also updates
-/// `TokenSyntax.identifier("Record")` in the macro implementation.
-/// If the macro uses the same name for several declarations, mark each one.
+/// When the protector renames a macro or another declaration marked with
+/// `@MacroInput`, it also updates matching `TokenSyntax.identifier(...)`
+/// calls in the macro implementation.
+///
+/// For example, `#log(.info, "Hello")` and `#info("Hello")` can share an
+/// implementation that checks the macro name to decide whether the first
+/// argument is a log level or a message.
+///
+/// If you mark the `log` macro with `@MacroInput` and the protector renames
+/// it to `A`, it also changes `TokenSyntax.identifier("log")` to
+/// `TokenSyntax.identifier("A")`. The check then recognizes `#A`.
+///
+/// If several overloads share the same name check, mark each overload.
 @attached(peer)
 public macro MacroInput() = #externalMacro(module: "SwiftProtectPlugin", type: "DeclarationMarker")
 
