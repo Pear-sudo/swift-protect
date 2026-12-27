@@ -130,39 +130,45 @@ Two annotations allow more names to change when you know something the compiler 
 - Use `@FileScopedReferences` only if every use of the declaration is in the same file. Protection stops if the compiler identifies a use in another file.
 - Use `@InferredAssociatedType` on a nested type when Swift can infer the associated type after renaming. For example, `Identifiable` can infer the type from the declaration of `id`.
 
-### Select a string argument
+### Protect individual strings
 
 SQL, supported diagnostic APIs, GRDB migration identifiers and selected standard arguments are protected automatically. Wrap one literal in `#protectString(...)` to hide its fixed text or in `#preserveString(...)` to leave it readable. Interpolated expressions still run normally. Check `strings.json` for the decision at each source location.
 
-### Protect messages passed to your own functions
+### Protect a string argument
 
-Mark a function or initializer with `@ProtectDiagnostic` to protect the fixed text of messages passed to it. If it takes just one `String` or `String?` parameter, the macro selects it automatically.
+Put `@ProtectLiteralArgument` on a function or initializer to protect string literals passed to one parameter. If there is only one `String` or `String?` parameter, the macro selects it automatically.
 
 ```swift
+import Foundation
 import SwiftProtect
 
-@ProtectDiagnostic
-func report(_ message: String) {
-    print(message)
+@ProtectLiteralArgument
+func lookup(_ key: String) -> String? {
+    UserDefaults.standard.string(forKey: key)
 }
 
-report("Could not load the saved document")
+let title = lookup("welcome.title")
 ```
 
-If several parameters take strings, specify the name used inside the function. Here the protector hides `"Loading account"` and leaves `"network"` alone.
+With several string parameters, specify the name used inside the function. Here `forKey:` is the argument label and `key` is the parameter name. The protector hides `"welcome.title"` and leaves `"Welcome"` readable.
 
 ```swift
-@ProtectDiagnostic("message")
-func report(details message: String, category: String) {
-    print(category, message)
+import Foundation
+import SwiftProtect
+
+@ProtectLiteralArgument("key")
+func lookup(forKey key: String, fallback: String) -> String {
+    UserDefaults.standard.string(forKey: key) ?? fallback
 }
 
-report(details: "Loading account", category: "network")
+let heading = lookup(forKey: "welcome.title", fallback: "Welcome")
 ```
 
-The compiler checks the parameter name and type. The selected parameter must have a unique argument label or be the first parameter if unlabeled. The CLI protects literals in direct calls that Swift resolves to this overload. The function still receives the original message, so a log can still display it.
+The compiler checks the parameter name and type. The argument label must be unique, or the parameter must come first if unlabeled. The CLI protects the fixed text in literals passed directly to this overload, including the fixed parts of an interpolated string. It does not follow a variable back to where its value came from. The function receives the original value at runtime.
 
-Use a CLI from the same release as the library. Older CLIs can ignore new annotations. Projects without the library can use `// swift-protect: diagnostic message` above the declaration instead. For other string arguments, use `// swift-protect: argument` followed by the parameter's local name.
+**Upgrading from 0.3.0** — Update the CLI before replacing `@ProtectDiagnostic` with `@ProtectLiteralArgument`. Older CLIs can silently ignore the new spelling. The updated CLI recognizes both. Check `strings.json` for entries marked `literalArgument`.
+
+Projects without the library can use `// swift-protect: argument` followed by the parameter's local name. The `// swift-protect: diagnostic` directive remains available for diagnostic text.
 
 ```swift
 // swift-protect: argument key
