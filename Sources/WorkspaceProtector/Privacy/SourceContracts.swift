@@ -11,7 +11,6 @@ struct SourceContracts {
     private var levels: [String: String] = [:]
     private var marker: String?
     private var sourceText: Set<String> = []
-    private var onDemandDirectories: Set<String> = []
     private(set) var preservedLogs: Set<SourceSite> = []
     private var arguments: [SourceSite: [String: LiteralSelection]] = [:]
     // Projects pinned to SwiftProtect 0.3 still use the original spelling.
@@ -47,10 +46,7 @@ struct SourceContracts {
         let location = locations.location(for: token.positionAfterSkippingLeadingTrivia)
         let invalid = Failure("Invalid or misplaced swift-protect annotation '\(words.joined(separator: " "))' at \(location.file):\(location.line).")
         if words == ["on-demand-directory"] {
-            let directory = (location.file as NSString).deletingLastPathComponent
-            guard !directory.isEmpty else { throw invalid }
-            onDemandDirectories.insert(directory)
-            return
+            throw Failure("Replace // swift-protect: on-demand-directory in \(location.file) with #protectDirectory(cacheDecryptedStrings: false) in a separate Swift file in the same folder.")
         }
 
         var parent = token.parent
@@ -136,7 +132,6 @@ struct SourceContracts {
         var policy = defaults
         policy.sourceTextMacros = sourceText.union(defaults.sourceTextMacros ?? [])
         policy.protectedStrings?.markerImplementation = marker
-        policy.protectedStrings?.onDemandDirectories = onDemandDirectories.union(defaults.protectedStrings?.onDemandDirectories ?? [])
         if logger != nil || message != nil || !levels.isEmpty {
             guard let logger, let message, defaults.protectedLogging == nil else {
                 throw Failure("Declare one logger and one message macro together, in source or in --config.")

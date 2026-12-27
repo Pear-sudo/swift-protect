@@ -50,6 +50,7 @@ enum ReleasePipeline {
         let stage = build.stage
         let evidence = try index.collect(files: stage.swiftFiles, ownedModules: Set(build.plan.modules),
                                          nonProductSources: build.nonProductSources(), source: catalog)
+        let directories = try DirectoryProtection.resolve(in: build, catalog: catalog, using: evidence)
         let (plan, sources) = try planRenames(build, catalog: catalog, evidence: evidence, seed: namingSeed)
         let ids = DiagnosticIDs(seed: namingSeed)
         var logging = ProtectedLogging(ids: ids, policy: policy.protectedLogging)
@@ -58,7 +59,8 @@ enum ReleasePipeline {
         let pending = logging.report.unprotected.count
         if pending > 0 { print("Unchanged logging arguments (\(pending)). See logging.json.") }
         var edits = logging.edits
-        let strings = try protectStrings(build, catalog: catalog, evidence: evidence, sources: sources, edits: &edits)
+        let strings = try protectStrings(build, directories: directories, catalog: catalog, evidence: evidence,
+                                         sources: sources, edits: &edits)
         var inventory = strings?.sources
         if policy.protectedStrings != nil, inventory != nil {
             try inventory?.recordBaseline(in: Distribution(plan: build.plan, products: build.indexProducts))
@@ -94,12 +96,13 @@ enum ReleasePipeline {
         return (plan, sources)
     }
 
-    private static func protectStrings(_ build: WorkspaceBuild, catalog: SourceCatalog, evidence: SemanticEvidence,
-                                       sources: AuditSources?, edits: inout [String: LiteralEdits]) throws -> ProtectedStrings? {
+    private static func protectStrings(_ build: WorkspaceBuild, directories: DirectoryProtection, catalog: SourceCatalog,
+                                       evidence: SemanticEvidence, sources: AuditSources?,
+                                       edits: inout [String: LiteralEdits]) throws -> ProtectedStrings? {
         let policy = build.policy
         guard policy.protectedStrings != nil || sources != nil else { return nil }
-        var strings = ProtectedStrings(policy: policy.protectedStrings, sourceTextMacros: policy.sourceTextMacros ?? [],
-                                       sources: sources)
+        var strings = ProtectedStrings(policy: policy.protectedStrings, directories: directories,
+                                       sourceTextMacros: policy.sourceTextMacros ?? [], sources: sources)
         try strings.collect(in: build.stage, catalog: catalog, evidence: evidence, contracts: build.contracts, edits: &edits)
         guard policy.protectedStrings != nil else { return strings }
         let audit = strings.audit

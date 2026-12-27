@@ -6,14 +6,16 @@ import SwiftSyntax
 /// The logging pass owns the text of each logger and event argument.
 struct ProtectedStrings {
     private let selector: LiteralSelector
+    private let directories: DirectoryProtection
     private(set) var audit = StringAudit()
     private(set) var sources: AuditSources?
 
-    init(policy: StringPolicy?, sourceTextMacros: Set<String>, sources: AuditSources? = nil) {
+    init(policy: StringPolicy?, directories: DirectoryProtection, sourceTextMacros: Set<String>, sources: AuditSources? = nil) {
         let inventoryOnly = StringPolicy(sql: false, diagnostics: false, arguments: nil, diagnosticLabels: nil,
                                          diagnosticFunctions: nil, migrationFunctions: nil,
                                          onDemandDirectories: nil, markerImplementation: nil)
         selector = LiteralSelector(policy: policy ?? inventoryOnly, sourceTextMacros: sourceTextMacros)
+        self.directories = directories
         self.sources = sources
     }
 
@@ -39,7 +41,7 @@ struct ProtectedStrings {
                                   changes: inout LiteralEdits) throws {
         let locations = SourceLocationConverter(fileName: path, tree: tree)
         let logOffsets = Set(changes.replacements.map(\.range.lowerBound))
-        var storage = StringLiteralStorage(lifetime: selector.policy.lifetime(for: path))
+        var storage = StringLiteralStorage(lifetime: directories.lifetime(for: path))
         var sqlTemplates = Set<SyntaxIdentifier>()
 
         var markedLiterals: [SyntaxIdentifier: StringPolicy.Marker] = [:]

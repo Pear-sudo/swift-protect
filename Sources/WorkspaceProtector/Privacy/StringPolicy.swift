@@ -8,7 +8,7 @@ struct StringPolicy: Decodable {
     let diagnosticLabels: Set<String>?
     let diagnosticFunctions: Set<String>?
     let migrationFunctions: Set<String>?
-    var onDemandDirectories: Set<String>?
+    let onDemandDirectories: Set<String>?
     var markerImplementation: String?
 
     func validate() throws {
@@ -25,11 +25,6 @@ struct StringPolicy: Decodable {
               arguments?.isEmpty == false || migrationFunctions?.isEmpty == false else {
             throw Failure("Enable at least one selection rule in protectedStrings.")
         }
-    }
-
-    func lifetime(for path: String) -> LiteralLifetime {
-        let temporary = onDemandDirectories?.contains { path.hasPrefix($0 + "/") } == true
-        return temporary ? .onDemand : .cached
     }
 
     enum Marker: String, CaseIterable { case protectString, preserveString }
