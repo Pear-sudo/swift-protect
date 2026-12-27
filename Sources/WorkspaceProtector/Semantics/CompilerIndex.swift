@@ -34,6 +34,7 @@ struct SemanticEvidence {
     var tupleReads: Set<SourceSite> = []
     var tupleLabels: [SourceSite: [TupleResultLabels.Label]] = [:]
     var witnesses = AssociatedTypeWitnesses()
+    var associatedTypeInference = AssociatedTypeInference()
     var calls = CompiledCalls()
     var generatedReferences: Set<String> = []
     var implicitMacroReferences: [SourceSite: Set<String>] = [:]
@@ -111,6 +112,8 @@ struct CompilerIndex {
         witnesses.link(in: &evidence, source: source)
         bindMacroImplementations(in: source, evidence: &evidence)
         if source.strictCandidates == nil {
+            let inference = evidence.associatedTypeInference
+            try inference.allowIndependentNames(in: &evidence)
             source.lexicalBindings.bind(in: &evidence, source: source)
             bindMemberwiseArguments(in: source, evidence: &evidence)
             source.tupleResults.resolve(in: &evidence, source: source)
@@ -168,10 +171,12 @@ struct CompilerIndex {
     private func collectBindings(in provider: CompilationRecords.Provider, role: ModuleRole, source: SourceCatalog,
                                  evidence: inout SemanticEvidence, calls: inout [SourceSite: Set<CompiledCalls.Reference>]) throws -> Set<SourceSite> {
         let record = try records.record(for: provider)
+        var inference = AssociatedTypeInference.Record()
         var boundSites: Set<SourceSite> = []
         record.occurrences.forEach { occurrence in
             let site = SourceSite(file: provider.path, line: occurrence.position.line, column: occurrence.position.column)
             evidence.witnesses.collect(occurrence)
+            if source.strictCandidates == nil { inference.collect(occurrence, at: site, source: source) }
             if let reference = CompiledCalls.reference(from: occurrence) {
                 calls[site, default: []].insert(reference)
             }
@@ -185,6 +190,7 @@ struct CompilerIndex {
             }
             return .continue
         }
+        evidence.associatedTypeInference.include(inference)
         return boundSites
     }
 
@@ -219,7 +225,7 @@ struct CompilerIndex {
         } else if occurrence.roles.contains(.reference), symbol.kind != .macro {
             recordMacroReference(to: usr, at: site, source: source, evidence: &evidence)
         }
-        recordDispatch(of: occurrence, at: site, usr: usr, source: source, evidence: &evidence)
+        recordDispatch(of: occurrence, usr: usr, source: source, evidence: &evidence)
         let writtenSite: SourceSite
         if symbol.kind == .macro, occurrence.roles.contains(.reference),
            let name = source.macroIdentifiers.qualifiedAttributeNames[site], source.canEdit(name, spelling: spelling) {
@@ -265,7 +271,7 @@ struct CompilerIndex {
     private func recordKeywordSignature(_ occurrence: borrowing IndexStoreOccurrence, at site: SourceSite,
                                    module: String, role: ModuleRole, source: SourceCatalog, evidence: inout SemanticEvidence) {
         let usr = occurrence.symbol.usr.string
-        recordDispatch(of: occurrence, at: site, usr: usr, source: source, evidence: &evidence)
+        recordDispatch(of: occurrence, usr: usr, source: source, evidence: &evidence)
         if role == .external { evidence.exclusions[usr] = "consumer outside owned modules" }
         if occurrence.roles.contains(.reference) {
             if occurrence.roles.contains(.implicit) {
@@ -362,7 +368,7 @@ struct CompilerIndex {
         }
     }
 
-    private func recordDispatch(of occurrence: borrowing IndexStoreOccurrence, at site: SourceSite, usr: String,
+    private func recordDispatch(of occurrence: borrowing IndexStoreOccurrence, usr: String,
                                 source: SourceCatalog, evidence: inout SemanticEvidence) {
         let properties = occurrence.symbol.properties
         // An NSObject subclass can have a Clang identity even when every name
@@ -375,13 +381,8 @@ struct CompilerIndex {
         // Inherited, compiler-synthesized type aliases have no written name of their
         // own. Their generic witnesses are linked through the conforming type.
         if occurrence.symbol.kind == .typealias && occurrence.roles.contains(.implicit) { return }
-        // A concrete witness may use a distinct name when Swift can infer it
-        // from a value witness. The value witness still has to match its protocol.
-        let allowsInference = source.strictCandidates == nil && occurrence.roles.contains(.definition)
-            && source.declarations[site] == .inferredAssociatedType
         occurrence.relations.forEach { relation in
             if relation.roles.contains(.overrideOf) {
-                if allowsInference && relation.symbol.subKind == .swiftAssociatedtype { return .continue }
                 let requirement = relation.symbol.usr.string
                 if requirement != usr {
                     evidence.relationships[usr, default: []].insert(requirement)

@@ -26,6 +26,7 @@ struct SourceCatalog {
     private(set) var compilerCalls: Set<SourceSite> = []
     private(set) var valueProjections: Set<SourceSite> = []
     private(set) var primaryAssociatedTypes: [SourceSite: SourceSite] = [:]
+    private(set) var directResultTypes: Set<SourceSite> = []
     private(set) var declarations: [SourceSite: DeclarationName] = [:]
     private(set) var authoredNames: [SourceSite: [AuthoredName]] = [:]
     private(set) var functionsKeepingBaseName: Set<SourceSite> = []
@@ -173,6 +174,7 @@ struct SourceCatalog {
     private mutating func collectLookupContext(_ token: TokenSyntax, at site: SourceSite,
                                                locations converter: SourceLocationConverter) {
         lexicalBindings.collect(token, at: site, locations: converter)
+        if AssociatedTypeInference.isDirectResult(token) { directResultTypes.insert(site) }
         if let member = token.parent?.as(MemberTypeSyntax.self), member.name == token,
            let base = member.baseType.as(IdentifierTypeSyntax.self)?.name {
             let location = converter.location(for: base.positionAfterSkippingLeadingTrivia)
