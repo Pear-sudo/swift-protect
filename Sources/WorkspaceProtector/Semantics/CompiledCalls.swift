@@ -45,7 +45,15 @@ enum ArgumentCallee {
 struct CompiledCalls {
     enum Target: Hashable { case initializer(String), function(String) }
 
+    /// The same protocol extension method can be called on unrelated types.
+    /// Keep its receiver with the call until all compilations have been compared.
+    struct Reference: Hashable {
+        let target: Target
+        let receiver: String?
+    }
+
     private var targets: [SourceSite: Set<Target>] = [:]
+    private var receivers: [SourceSite: String] = [:]
     private(set) var declarations: [String: Set<SourceSite>] = [:]
 
     /// A preserved initializer still accepts annotated arguments. Index its
@@ -59,7 +67,20 @@ struct CompiledCalls {
         }
     }
 
-    static func target(of occurrence: borrowing IndexStoreOccurrence) -> Target? {
+    static func reference(from occurrence: borrowing IndexStoreOccurrence) -> Reference? {
+        guard let target = target(of: occurrence) else { return nil }
+        var receivers = Set<String>()
+        if occurrence.roles.contains(.receivedBy) {
+            occurrence.relations.forEach { relation in
+                if relation.roles.contains(.receivedBy) { receivers.insert(relation.symbol.usr.string) }
+                return .continue
+            }
+        }
+        let reference = Reference(target: target, receiver: receivers.count == 1 ? receivers.first : nil)
+        return reference
+    }
+
+    private static func target(of occurrence: borrowing IndexStoreOccurrence) -> Target? {
         guard occurrence.roles.contains(.reference), !occurrence.roles.contains(.implicit) else { return nil }
         if occurrence.symbol.subKind == .swiftSubscript { return .function(occurrence.symbol.usr.string) }
         guard occurrence.symbol.subKind == .none else { return nil }
@@ -72,7 +93,7 @@ struct CompiledCalls {
 
     /// Different configurations can activate different clauses of the same file.
     /// Each consuming module must still supply a binding for a shared call.
-    mutating func recordCalls(_ compilations: [[SourceSite: Set<Target>]], modules: [String],
+    mutating func recordCalls(_ compilations: [[SourceSite: Set<Reference>]], modules: [String],
                               conditionalRegions: [SourceExtent]) {
         let sites = Set(compilations.flatMap(\.keys))
         let requiredModules = Set(modules)
@@ -82,8 +103,16 @@ struct CompiledCalls {
                 guard Set(resolved.map(\.0)) == requiredModules,
                       conditionalRegions.contains(where: { $0.contains(site) }) else { continue }
             }
-            targets[site] = Set(resolved.flatMap { $0.1[site] ?? [] })
+            let references = Set(resolved.flatMap { $0.1[site] ?? [] })
+            targets[site] = Set(references.map(\.target))
+            if resolved.count == compilations.count, references.count == 1 {
+                receivers[site] = references.first?.receiver
+            }
         }
+    }
+
+    func receiverType(at site: SourceSite) -> String? {
+        receivers[site]
     }
 
     mutating func recordEquivalentCall(at copy: SourceSite, to original: SourceSite) {

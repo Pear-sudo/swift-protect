@@ -151,12 +151,12 @@ struct CompilerIndex {
     private func collect(_ providers: [CompilationRecords.Provider], source: SourceCatalog,
                          ownedModules: Set<String>, evidence: inout SemanticEvidence) throws {
         var providerCounts: [SourceSite: Int] = [:]
-        var compiledCalls: [[SourceSite: Set<CompiledCalls.Target>]] = []
+        var compiledCalls: [[SourceSite: Set<CompiledCalls.Reference>]] = []
         var modulesBySite: [SourceSite: Set<String>] = [:]
         let modules = Set(providers.map(\.module))
         let conditionalRegions = providers.first.flatMap { source.conditionalRegions[$0.path] } ?? []
         for provider in providers {
-            var calls: [SourceSite: Set<CompiledCalls.Target>] = [:]
+            var calls: [SourceSite: Set<CompiledCalls.Reference>] = [:]
             let role: ModuleRole = ownedModules.contains(provider.module) ? .protected : .external
             let boundSites = try collectBindings(in: provider, role: role,
                                                  source: source, evidence: &evidence, calls: &calls)
@@ -177,14 +177,14 @@ struct CompilerIndex {
     }
 
     private func collectBindings(in provider: CompilationRecords.Provider, role: ModuleRole, source: SourceCatalog,
-                                 evidence: inout SemanticEvidence, calls: inout [SourceSite: Set<CompiledCalls.Target>]) throws -> Set<SourceSite> {
+                                 evidence: inout SemanticEvidence, calls: inout [SourceSite: Set<CompiledCalls.Reference>]) throws -> Set<SourceSite> {
         let record = try records.record(for: provider)
         var boundSites: Set<SourceSite> = []
         record.occurrences.forEach { occurrence in
             let site = SourceSite(file: provider.path, line: occurrence.position.line, column: occurrence.position.column)
             evidence.witnesses.collect(occurrence)
-            if let target = CompiledCalls.target(of: occurrence) {
-                calls[site, default: []].insert(target)
+            if let reference = CompiledCalls.reference(from: occurrence) {
+                calls[site, default: []].insert(reference)
             }
             if occurrence.roles.contains(.definition) {
                 evidence.calls.recordDefinition(occurrence, at: site)
