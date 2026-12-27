@@ -108,16 +108,16 @@ struct ProtectedLogging {
         }
 
         let name = macro.macroName.text
-        let level = explicitLevel ?? policy?.levelAliases?[name] ?? name
+        let label = explicitLevel ?? policy?.messageLabels?[name] ?? name
         let template = LiteralTemplate(literal: literal)
-        let id = try registerEvent(at: site, level: level, parts: template.parts())
+        let id = try registerEvent(at: site, label: label, parts: template.parts())
         report.macroEvents += 1
         let edits = template.edits(for: id)
         return edits
     }
 
-    private mutating func registerEvent(at site: SourceSite, level: String, parts: [String]) throws -> String {
-        let event = DiagnosticMapping.Event(file: site.file, line: site.line, column: site.column, level: level, literals: parts)
+    private mutating func registerEvent(at site: SourceSite, label: String, parts: [String]) throws -> String {
+        let event = DiagnosticMapping.Event(file: site.file, line: site.line, column: site.column, label: label, literals: parts)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let identity = try encoder.encode(event).base64EncodedString()
@@ -172,12 +172,12 @@ extension ProtectedLogging {
                 report.record(name, at: site, reason: "dynamic or unsupported format")
                 return []
             }
-            let id = try registerEvent(at: site, level: name, parts: format.literals)
+            let id = try registerEvent(at: site, label: name, parts: format.literals)
             report.standardEvents += 1
             let edit = replacing(literal, with: format.encoded(id: id))
             return [edit]
         }
-        let id = try registerEvent(at: site, level: name, parts: parts)
+        let id = try registerEvent(at: site, label: name, parts: parts)
         report.standardEvents += 1
         let edits = template.directLogEdits(for: id)
         return edits

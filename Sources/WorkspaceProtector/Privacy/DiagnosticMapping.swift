@@ -8,8 +8,14 @@ struct DiagnosticMapping: Codable {
         let file: String
         let line: Int
         let column: Int
-        let level: String
+        let label: String
         let literals: [String]
+
+        // Existing mappings and the input to event ID generation use this key.
+        private enum CodingKeys: String, CodingKey {
+            case file, line, column, literals
+            case label = "level"
+        }
     }
 
     static func fieldDelimiter(for id: String) -> String {

@@ -6,13 +6,18 @@ import SwiftSyntax
 struct LoggingPolicy: Decodable {
     let loggerImplementation: String
     let messageImplementation: String
-    let levelAliases: [String: String]?
+    let messageLabels: [String: String]?
     let disallowedCalls: Set<String>?
+
+    private enum CodingKeys: String, CodingKey {
+        case loggerImplementation, messageImplementation, disallowedCalls
+        case messageLabels = "levelAliases"
+    }
 
     struct Declarations {
         private var logger: String?
         private var message: String?
-        private var levels: [String: String] = [:]
+        private var labels: [String: String] = [:]
 
         mutating func registerLogger(_ implementation: String) throws {
             guard logger == nil || logger == implementation else {
@@ -21,15 +26,15 @@ struct LoggingPolicy: Decodable {
             logger = implementation
         }
 
-        mutating func registerMessage(_ implementation: String, name: String, level: String?) throws {
+        mutating func registerMessage(_ implementation: String, name: String, label: String?) throws {
             guard message == nil || message == implementation else {
                 throw Failure("All @ProtectLogMessage declarations must use the same implementation.")
             }
-            if let level {
-                guard levels[name] == nil || levels[name] == level else {
-                    throw Failure("Conflicting log levels for #\(name).")
+            if let label {
+                guard labels[name] == nil || labels[name] == label else {
+                    throw Failure("Conflicting log labels for #\(name).")
                 }
-                levels[name] = level
+                labels[name] = label
             }
             message = implementation
         }
@@ -43,7 +48,7 @@ struct LoggingPolicy: Decodable {
                 throw Failure("Custom logging needs both @ProtectLogger and @ProtectLogMessage.")
             }
             let policy = LoggingPolicy(loggerImplementation: logger, messageImplementation: message,
-                                       levelAliases: levels, disallowedCalls: nil)
+                                       messageLabels: labels, disallowedCalls: nil)
             try policy.validate()
             return policy
         }

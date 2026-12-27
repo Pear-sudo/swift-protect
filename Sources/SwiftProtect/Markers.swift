@@ -84,14 +84,19 @@ public macro protectDirectory(cacheDecryptedStrings: Bool? = nil) = #externalMac
 @attached(peer)
 public macro ProtectLogger() = #externalMacro(module: "SwiftProtectPlugin", type: "MacroMarker")
 
-/// Marks a macro that logs a message using the SwiftProtect logging format.
-/// Other macros using the same implementation inherit this setting.
+/// Protects messages passed to a logging macro.
 ///
-/// For a shorthand such as `#warn("...")`, use
-/// `@ProtectLogMessage(level: "warning")` to record the full level in the
-/// mapping. Otherwise the protector uses the level argument or the macro name.
+/// If the same Swift type implements `#log`, `#debug` and `#info`, marking
+/// `#log` alone protects all three.
+///
+/// The optional label appears in decoded log messages. For example, put
+/// `@ProtectLogMessage(label: "warning")` on `#warn` to display `warning`
+/// instead of `warn`. This does not change how the app logs the message.
+///
+/// Without a label, the decoder shows the macro name or the level supplied
+/// by the caller, such as `info` in `#log(.info, "Ready")`.
 @attached(peer)
-public macro ProtectLogMessage(level: String? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "MacroMarker")
+public macro ProtectLogMessage(label: String? = nil) = #externalMacro(module: "SwiftProtectPlugin", type: "MacroMarker")
 
 /// Apply to a macro that reads its arguments as source text. The protector
 /// keeps the names and literals in those arguments so the text stays intact.

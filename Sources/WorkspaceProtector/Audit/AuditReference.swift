@@ -52,7 +52,7 @@ struct AuditReference {
         for event in diagnostics.events.values {
             let site = SourceSite(file: event.file, line: event.line, column: event.column)
             for text in event.literals where text.utf8.count >= StringInspection.minimumFragmentBytes || event.literals.count == 1 {
-                sources.record(text, origin: SourceOrigin(.logMessage, event.level, at: site))
+                sources.record(text, origin: SourceOrigin(.logMessage, event.label, at: site))
             }
         }
     }

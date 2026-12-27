@@ -107,8 +107,8 @@ struct SourceContracts {
         switch role {
         case .logger:
             try logging.registerLogger(implementation)
-        case .message(let level):
-            try logging.registerMessage(implementation, name: name, level: level)
+        case .message(let label):
+            try logging.registerMessage(implementation, name: name, label: label)
         case .argumentSource:
             sourceDeclarations[name, default: []].insert(site)
         }

@@ -59,7 +59,7 @@ struct LogDecoder {
         guard fields == nil || fields?.count == event.literals.count - 1 else {
             throw Failure("Field count does not match the template for \(id).")
         }
-        var result = "[\(event.level) \(event.file):\(event.line):\(event.column)] "
+        var result = "[\(event.label) \(event.file):\(event.line):\(event.column)] "
         for (index, literal) in event.literals.enumerated() {
             if index > 0 { result += fields?[index - 1] ?? "{\(index - 1)}" }
             result += literal

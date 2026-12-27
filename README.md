@@ -203,16 +203,16 @@ Check the `lifetime` field in `strings.json` for `onDemand` or `cached`.
 
 Supported literal arguments to `print`, `debugPrint`, `NSLog`, `os_log` and `Logger` become event IDs. Interpolation expressions, supported formatting directives and OSLog privacy modifiers stay at the call site. To leave one call readable, wrap it in `#preserveLog(print("Ready"))`. Review `logging.json` for nonliteral arguments, explicit output streams and unsupported formats. Runtime values can still appear in logs.
 
-If your plug-in supports the [protected logging format](arch.md#protected-diagnostics), put `@ProtectLogger` on the macro that creates a logger and `@ProtectLogMessage` on the macro that writes a message. Other macros sharing the message implementation automatically get the same protection. When a shorthand's name differs from its severity, specify the level on that shorthand.
+If your plug-in supports the [protected logging format](arch.md#protected-diagnostics), put `@ProtectLogger` on the macro that creates a logger and `@ProtectLogMessage` on the macro that writes a message. If the same Swift type implements `#log`, `#debug` and `#info`, marking `#log` alone protects all three.
 
 ```swift
-@ProtectLogMessage(level: "warning")
+@ProtectLogMessage(label: "warning")
 @freestanding(expression)
 public macro warn(_ message: String) -> Void =
     #externalMacro(module: "AppMacros", type: "MessageMacro")
 ```
 
-The level tells the offline decoder how to label the event. Your plug-in still decides where to write it and which logging method to call.
+With this annotation, `swift-protect decode-log` displays `warning` for `#warn("Ready")`. Without a label, the decoder uses the macro name or the level supplied by the caller. The label does not change how the app logs the message.
 
 ### Macros that read or generate source
 
@@ -229,7 +229,7 @@ Upgrade the CLI and SwiftProtect library together. The CLI stops at a retired pr
 | `argument` or `diagnostic` | Apply `@ProtectLiteralArgument` to the function or initializer. Supply the local parameter name if needed. |
 | `logger` | Apply `@ProtectLogger` to the logger declaration macro. |
 | `message` | Apply `@ProtectLogMessage` to the message macro. |
-| `level` | Apply `@ProtectLogMessage(level: "warning")` using the shorthand's actual level. |
+| `level` | Apply `@ProtectLogMessage(label: "warning")` using the label you want to see in decoded logs. |
 | `preserve-log` | Wrap the direct call in `#preserveLog(...)`. |
 | `source-text` | Apply `@PreserveArgumentSource` to the macro declaration. |
 | `on-demand-directory` | Put `#protectDirectory(cacheDecryptedStrings: false)` in a [dedicated file](#control-how-long-decrypted-strings-are-cached). |

@@ -4,7 +4,7 @@ import SwiftSyntax
 /// The compiler and the CLI must interpret the same macro declaration.
 package enum MacroProtection {
     case logger
-    case message(level: String?)
+    case message(label: String?)
     case argumentSource
 
     package enum Marker: String {
@@ -31,8 +31,8 @@ package enum MacroProtection {
             guard role == "expression" else {
                 throw InvalidMarker("@ProtectLogMessage requires an expression macro that logs a message.")
             }
-            let level = try levelAlias(in: attribute, for: macro)
-            return .message(level: level)
+            let label = try decodedLabel(in: attribute, for: macro)
+            return .message(label: label)
         case .argumentSource:
             return .argumentSource
         }
@@ -48,20 +48,20 @@ package enum MacroProtection {
         return nil
     }
 
-    private static func levelAlias(in attribute: AttributeSyntax, for macro: MacroDeclSyntax) throws -> String? {
+    private static func decodedLabel(in attribute: AttributeSyntax, for macro: MacroDeclSyntax) throws -> String? {
         guard let arguments = attribute.arguments?.as(LabeledExprListSyntax.self),
               let argument = arguments.first else { return nil }
-        guard arguments.count == 1, argument.label?.text == "level",
+        guard arguments.count == 1, argument.label?.text == "label",
               let literal = argument.expression.as(StringLiteralExprSyntax.self),
-              let level = literal.representedLiteralValue, !level.isEmpty,
-              !level.contains(where: \.isWhitespace) else {
-            throw InvalidMarker("Write the log level as a nonempty string literal, for example @ProtectLogMessage(level: \"warning\").")
+              let label = literal.representedLiteralValue, !label.isEmpty,
+              !label.contains(where: \.isWhitespace) else {
+            throw InvalidMarker("Use a nonempty string literal without whitespace for the label, for example @ProtectLogMessage(label: \"warning\").")
         }
         guard let first = macro.signature.parameterClause.parameters.first,
               ["String", "Swift.String"].contains(first.type.trimmedDescription) else {
-            throw InvalidMarker("Specify a fixed level only for a macro whose first argument is the message string.")
+            throw InvalidMarker("Specify a label only for a macro whose first argument is the message string.")
         }
-        return level
+        return label
     }
 
     private struct InvalidMarker: Error, CustomStringConvertible {
