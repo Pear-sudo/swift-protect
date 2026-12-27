@@ -18,7 +18,7 @@ struct TupleResultLabels {
     private var fields: [Field] = []
     private var origins: [SourceSite: [SourceSite]] = [:]
     private var literals: [String: Set<SourceSite>] = [:]
-    private var standardLibraryProjections: [SourceSite: SourceSite] = [:]
+    private var standardReads = StandardTupleReads()
     private var projections: [String: [SourceSite: SourceSite]] = [:]
 
     mutating func collect(_ token: TokenSyntax, at site: SourceSite, locations: SourceLocationConverter) {
@@ -39,13 +39,15 @@ struct TupleResultLabels {
             projections[token.text, default: [:]][site] = receiver.map {
                 Self.site(of: $0, file: site.file, locations: locations)
             } ?? site
+        } else if parent?.parent?.is(KeyPathPropertyComponentSyntax.self) == true {
+            // An unbound key path could still refer to a tuple declared by
+            // this project. Require a known origin before renaming the label.
+            projections[token.text, default: [:]][site] = site
         }
         if token.text == "$0", let collection = Self.filteredSequence(of: token) {
             origins[site] = [Self.site(of: collection, file: site.file, locations: locations)]
         }
-        if let provider = Self.standardLibraryProvider(for: token) {
-            standardLibraryProjections[site] = Self.site(of: provider, file: site.file, locations: locations)
-        }
+        standardReads.collect(token, at: site, locations: locations)
         if let pattern = parent?.as(IdentifierPatternSyntax.self), let expression = Self.initialValue(of: pattern) {
             let sources = Self.producers(of: expression)
             if !sources.isEmpty { origins[site] = sources.map { Self.site(of: $0, file: site.file, locations: locations) } }
@@ -86,20 +88,6 @@ struct TupleResultLabels {
         return member.base?.as(MemberAccessExprSyntax.self)?.declName.baseName
     }
 
-    private static func standardLibraryProvider(for token: TokenSyntax) -> TokenSyntax? {
-        if token.text == "seconds" || token.text == "attoseconds" {
-            let access = token.parent?.parent?.as(MemberAccessExprSyntax.self)
-            return access?.base?.as(MemberAccessExprSyntax.self)?.declName.baseName
-        }
-        guard token.text == "offset" || token.text == "element",
-              token.parent?.parent?.is(KeyPathPropertyComponentSyntax.self) == true else { return nil }
-        var ancestor = token.parent
-        while let node = ancestor, !node.is(FunctionCallExprSyntax.self) { ancestor = node.parent }
-        let sequence = ancestor?.as(FunctionCallExprSyntax.self)?.arguments.first?.expression
-        let method = sequence?.tokens(viewMode: .sourceAccurate).first { $0.text == "enumerated" }
-        return method
-    }
-
     private static func producers(of expression: ExprSyntax) -> [TokenSyntax] {
         if let awaited = expression.as(AwaitExprSyntax.self) { return producers(of: awaited.expression) }
         if let attempted = expression.as(TryExprSyntax.self) { return producers(of: attempted.expression) }
@@ -117,18 +105,15 @@ struct TupleResultLabels {
     /// Keep a common spelling for related tuple declarations, literals and reads.
     /// If a projection has no proven tuple origin, leave its label alone.
     func resolve(in evidence: inout SemanticEvidence, source: SourceCatalog) {
-        for (site, provider) in standardLibraryProjections where evidence.bindings[site] == nil {
-            guard let symbols = evidence.bindings[provider], !symbols.isEmpty else { continue }
-            // The compiler records the producing standard library API but not
-            // its tuple elements. Verify the Swift module and the owner.
-            let standard = symbols.allSatisfy { $0.hasPrefix("s:s8DurationV10components") || $0.hasPrefix("s:STsE10enumerated") }
-            if standard { evidence.tupleReads.insert(site) }
-        }
+        let fixedReads = standardReads.resolve(using: evidence)
+        evidence.tupleReads.formUnion(fixedReads)
         let indexed = Dictionary(grouping: evidence.declarations.values, by: \.definition)
         let grouped = Dictionary(grouping: fields, by: \.name)
         for (name, declarations) in grouped {
             let owners = Set(declarations.map(\.owner))
-            let sites = projections[name, default: [:]].filter { evidence.bindings[$0.key] == nil && evidence.modulesByPath[$0.key.file] != nil }
+            let sites = projections[name, default: [:]].filter { site, _ in
+                evidence.bindings[site] == nil && !fixedReads.contains(site) && evidence.modulesByPath[site.file] != nil
+            }
             let reads = sites.filter { originates(at: $0.value, from: owners, evidence: evidence) }
             evidence.tupleReads.formUnion(reads.keys)
 
