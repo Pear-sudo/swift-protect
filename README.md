@@ -188,9 +188,27 @@ func lookup(named key: String) -> String? {
 }
 ```
 
-Place comment directives above the declaration's documentation, attributes and modifiers. Use `// swift-protect: on-demand-directory` in a Swift file to decrypt strings on each use throughout its directory tree.
+Place comment directives above the declaration's documentation, attributes and modifiers.
 
 The app can recover protected literals at runtime. Keep credentials out of the app. Obfuscation also cannot guarantee that every spelling or representation of a value disappears from a binary.
+
+### Control how long decrypted strings are cached
+
+By default, the app decrypts a protected string the first time it needs it and keeps the result for reuse. For code that runs rarely, you can have the app decrypt the string on each access instead.
+
+For example, add `_protect_Migration.swift` to the target that compiles your migration code. Put it in the `Migration` folder on disk.
+
+```swift
+import SwiftProtect
+
+#protectDirectory(cacheDecryptedStrings: false)
+```
+
+This applies to `Migration` and all its subfolders. A subfolder can set `cacheDecryptedStrings: true` in its own file to resume caching. Omitted settings inherit the enclosing folder's choice. The setting affects only strings already selected for protection. It cannot prevent other code from keeping a decrypted value.
+
+Use one settings file per folder. The name `_protect_<Folder>.swift` is a convention. Choose a unique filename within the target. Only plain imports, comments and one top-level `#protectDirectory` belong in the file because the protector removes it from the protected copy. The macro generates no code in an ordinary build.
+
+When upgrading, remove `// swift-protect: on-demand-directory` and add the file shown above in the same folder. Check the `lifetime` field in `strings.json` for `onDemand` or `cached`.
 
 ### Logging and macros
 

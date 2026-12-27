@@ -85,6 +85,8 @@ enum ProtectorCommand: String, CaseIterable {
             the optional SwiftProtect library or the preserve list in .swift-protect.json.
             Use @ProtectLiteralArgument on a function or initializer to protect string
             literals passed by callers. Use @ProtectLiteralArgument("key") to select a parameter.
+            Put #protectDirectory(cacheDecryptedStrings: false) in its own Swift file
+            to decrypt protected strings on each access in that folder and its subfolders.
             """
         case .inspect:
             return "Usage: swift-protect inspect <workspace.xcworkspace|project.xcodeproj> [options]\n" + project

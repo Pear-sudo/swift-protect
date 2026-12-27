@@ -84,9 +84,13 @@ Custom logging macros need a compatible plug-in in the project. The version 1 co
 
 `DiagnosticIDs` derives separate 96-bit identifiers for subsystems, categories, events and files from the naming seed. The event identity includes the original template, severity and source position. The offline decoder looks up the event in the private JSON mapping. A release never needs a mapping key.
 
-`SourceFilenames` works from the pre-edit target inventory. It resolves Xcode references against their groups, moves each physical Swift file once and compares each target's resulting membership with its original set after substitution. Swift entry points using `main.swift` keep their physical filename and receive a `#sourceLocation` alias. The private reports use input paths, so a retained-name report still leads to the original declaration.
+`SourceFilePlan` uses the original target inventory to rename ordinary source files and remove directory settings files. It resolves Xcode references against their groups before editing the copy. It removes file references from groups and the corresponding build files from every target's build phases. It also updates membership exceptions and per-file settings in synchronized folders. Each physical file changes once. The protector reads the resulting project and package metadata again to verify each target's source membership. Swift entry points using `main.swift` keep their physical filename and receive a `#sourceLocation` alias. The private reports use input paths, so a retained-name report still leads to the original declaration.
 
 ## Runtime strings
+
+`#protectDirectory` and the CLI share the argument parser in `SwiftProtectSyntax`. The index must identify the macro as a SwiftProtect declaration, including when another library re-exports it. The CLI accepts only a dedicated file in a selected target. The file participates in indexing and is omitted from the protected copy and filename mapping.
+
+`DirectoryProtection` looks up each option from the source file's physical folder toward the workspace root. The nearest explicit value wins. An entry in `protectedStrings.onDemandDirectories` supplies a default of `false` for that folder. A macro setting at the same path takes precedence. Neither the filename nor the Xcode group name controls the scope.
 
 `@ProtectLiteralArgument` and the CLI share the parameter selection rules in `SwiftProtectSyntax`. The macro checks the declaration during compilation. The CLI verifies that the annotation comes from `SwiftProtect`, then uses the compiler's record of each call to identify the selected overload and argument. The CLI removes the annotation from the protected copy because the parameter it names may be renamed. Both the current spelling and the deprecated `@ProtectDiagnostic` spelling produce `literalArgument` entries in `strings.json`.
 
