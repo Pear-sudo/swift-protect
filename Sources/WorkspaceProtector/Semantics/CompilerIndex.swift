@@ -31,6 +31,7 @@ struct SemanticEvidence {
     var macroOutputs: [MacroIdentifiers.Binding] = []
     var macroInputPlugins: [String: String] = [:]
     var macroInputTokens: Set<SourceSite> = []
+    var macroExpansions = MacroExpansionIndex()
     var tupleReads: Set<SourceSite> = []
     var tupleLabels: [SourceSite: [TupleResultLabels.Label]] = [:]
     var witnesses = AssociatedTypeWitnesses()
@@ -170,9 +171,13 @@ struct CompilerIndex {
     private func collectBindings(in provider: CompilationRecords.Provider, role: ModuleRole, source: SourceCatalog,
                                  evidence: inout SemanticEvidence, calls: inout [SourceSite: Set<CompiledCalls.Reference>]) throws -> Set<SourceSite> {
         let record = try records.record(for: provider)
+        let isPlugin = role == .protected && source.macroIdentifiers.indexesImplementation(in: provider.module)
         var boundSites: Set<SourceSite> = []
         record.occurrences.forEach { occurrence in
             let site = SourceSite(file: provider.path, line: occurrence.position.line, column: occurrence.position.column)
+            if isPlugin {
+                evidence.macroExpansions.collect(occurrence, identifier: source.macroIdentifiers.identifierLiterals[site])
+            }
             evidence.witnesses.collect(occurrence, at: site, record: provider.recordName, source: source)
             if let reference = CompiledCalls.reference(from: occurrence) {
                 calls[site, default: []].insert(reference)

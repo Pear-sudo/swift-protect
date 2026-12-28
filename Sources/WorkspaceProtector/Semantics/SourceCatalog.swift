@@ -111,7 +111,7 @@ struct SourceCatalog {
                    let implementation = MacroImplementation(typeName: token) {
                     macroImplementations[site] = implementation
                     file.offsets[site] = position.utf8Offset..<token.endPositionBeforeTrailingTrivia.utf8Offset
-                } else if isEditable, macroIdentifiers.collectIdentifier(token, at: site) {
+                } else if isEditable, macroIdentifiers.collectIdentifier(token, at: site, locations: converter) {
                     file.offsets[site] = position.utf8Offset..<token.endPositionBeforeTrailingTrivia.utf8Offset
                 } else {
                     collectRuntimeNames(in: token, reservesMacroLiterals: reservesMacroLiterals)

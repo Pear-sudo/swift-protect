@@ -31,9 +31,11 @@ struct MacroIdentifiers {
     private let acceptsInputs: Bool
     private var inputDeclarations: [SourceSite: [SourceSite]] = [:]
     private var plugins: [SourceSite: String] = [:]
+    private var implementationTypes: [SourceSite: SourceSite] = [:]
     private(set) var implementations: [String: [SourceSite: String]] = [:]
     private var declaredOutputs: [Name: [SourceSite: Set<SourceSite>]] = [:]
     private var literals: [String: Set<SourceSite>] = [:]
+    private(set) var identifierLiterals: [SourceSite: SourceSite] = [:]
     private var invocations: [SourceSite: SourceSite] = [:]
     private(set) var qualifiedAttributeNames: [SourceSite: SourceSite] = [:]
 
@@ -47,8 +49,11 @@ struct MacroIdentifiers {
               let plugin = MacroImplementation.pluginModule(of: definition) else { return }
         plugins[site] = plugin
         if let type = definition.arguments.first(where: { $0.label?.text == "type" }),
-           let name = type.expression.as(StringLiteralExprSyntax.self)?.representedLiteralValue {
+           let literal = type.expression.as(StringLiteralExprSyntax.self),
+           let name = literal.representedLiteralValue {
             implementations[macro.name.text, default: [:]][site] = plugin + "." + name
+            let position = locations.location(for: literal.segments.positionAfterSkippingLeadingTrivia)
+            implementationTypes[site] = SourceSite(file: site.file, line: position.line, column: position.column)
         }
         let names = selected[plugin, default: []]
 
@@ -130,14 +135,22 @@ struct MacroIdentifiers {
 
     /// Only an explicit TokenSyntax identifier can supply a shared name.
     /// Diagnostics and unrelated text containing the same word remain untouched.
-    mutating func collectIdentifier(_ token: TokenSyntax, at site: SourceSite) -> Bool {
+    mutating func collectIdentifier(_ token: TokenSyntax, at site: SourceSite, locations: SourceLocationConverter) -> Bool {
         guard acceptsInputs || selected.values.contains(where: { $0.contains(token.text) }),
               let literal = token.parent?.parent?.parent?.as(StringLiteralExprSyntax.self),
               literal.representedLiteralValue == token.text,
               let call = literal.parent?.parent?.parent?.as(FunctionCallExprSyntax.self),
-              call.calledExpression.trimmedDescription == "TokenSyntax.identifier" else { return false }
+              let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+              member.declName.baseName.text == "identifier", member.base?.trimmedDescription == "TokenSyntax" else { return false }
         literals[token.text, default: []].insert(site)
+        let position = locations.location(for: member.declName.baseName.positionAfterSkippingLeadingTrivia)
+        let callee = SourceSite(file: site.file, line: position.line, column: position.column)
+        identifierLiterals[callee] = site
         return true
+    }
+
+    func indexesImplementation(in module: String) -> Bool {
+        acceptsInputs && plugins.values.contains(module)
     }
 
     func bindInputs(in evidence: inout SemanticEvidence) throws {
