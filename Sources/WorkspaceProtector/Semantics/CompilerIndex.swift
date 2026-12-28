@@ -31,6 +31,7 @@ struct SemanticEvidence {
     var macroOutputs: [MacroIdentifiers.Binding] = []
     var macroInputPlugins: [String: String] = [:]
     var macroInputTokens: Set<SourceSite> = []
+    var generatedArgumentLabels: Set<SourceSite> = []
     var macroExpansions = MacroExpansionIndex()
     var tupleReads: Set<SourceSite> = []
     var tupleLabels: [SourceSite: [TupleResultLabels.Label]] = [:]

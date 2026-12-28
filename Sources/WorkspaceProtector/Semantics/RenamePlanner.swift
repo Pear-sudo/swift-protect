@@ -244,7 +244,8 @@ struct RenamePlanner {
         guard let first = arguments.first else { return }
         for argument in arguments {
             let label = argument.label
-            guard source.canEdit(label.definition, spelling: label.name),
+            guard !evidence.generatedArgumentLabels.contains(label.definition),
+                  source.canEdit(label.definition, spelling: label.name),
                   argument.uses.allSatisfy({ site in
                       guard source.canEdit(site, spelling: label.name), !evidence.contracts.preservesSource(at: site) else { return false }
                       if evidence.bindings[site] == nil { return true }

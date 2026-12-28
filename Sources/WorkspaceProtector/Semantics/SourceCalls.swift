@@ -10,10 +10,24 @@ struct SourceCalls {
 
     private var labelsByName: [String: [SourceSite: ArgumentCallee]] = [:]
     private var definitions: [SourceSite: [Label]] = [:]
+    private var defaultedLabels = Set<SourceSite>()
     private var arguments: [SourceSite: [String: Set<SourceSite>]] = [:]
 
     func hasLabel(_ name: String) -> Bool { labelsByName[name] != nil }
     func hasSignature(at site: SourceSite) -> Bool { definitions[site] != nil }
+
+    /// Linking the callee supplies no edit location for labels in a generated
+    /// call. Required labels must stay fixed. A defaulted label can be omitted,
+    /// so also check whether the plug-in spells it in generated source.
+    func generatedLabels(of signature: SourceSite, mentioned: (String) -> Bool) -> Set<SourceSite> {
+        var fixed = Set<SourceSite>()
+        for label in definitions[signature] ?? [] {
+            if !defaultedLabels.contains(label.definition) || mentioned(label.name) {
+                fixed.insert(label.definition)
+            }
+        }
+        return fixed
+    }
 
     func unboundArguments(using evidence: SemanticEvidence) -> [String: [SourceSite: ArgumentCallee]] {
         let unbound = labelsByName.mapValues { sites in sites.filter { evidence.bindings[$0.key] == nil } }
@@ -54,7 +68,10 @@ struct SourceCalls {
 
     private mutating func collect(_ signature: FunctionSignatureSyntax, at site: SourceSite, locations: SourceLocationConverter) {
         let labels = signature.parameterClause.parameters.compactMap { parameter in
-            Self.label(parameter.firstName, in: site.file, locations: locations, sharesParameterName: parameter.secondName == nil)
+            let label = Self.label(parameter.firstName, in: site.file, locations: locations,
+                                   sharesParameterName: parameter.secondName == nil)
+            if parameter.defaultValue != nil, let label { defaultedLabels.insert(label.definition) }
+            return label
         }
         definitions[site] = labels
     }

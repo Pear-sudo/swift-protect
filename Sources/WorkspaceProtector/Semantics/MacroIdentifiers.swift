@@ -35,6 +35,7 @@ struct MacroIdentifiers {
     private(set) var implementations: [String: [SourceSite: String]] = [:]
     private var declaredOutputs: [Name: [SourceSite: Set<SourceSite>]] = [:]
     private var literals: [String: Set<SourceSite>] = [:]
+    private var possibleLabelFiles: [String: Set<String>] = [:]
     private(set) var identifierLiterals: [SourceSite: SourceSite] = [:]
     private var invocations: [SourceSite: SourceSite] = [:]
     private(set) var qualifiedAttributeNames: [SourceSite: SourceSite] = [:]
@@ -134,8 +135,9 @@ struct MacroIdentifiers {
     }
 
     /// Only an explicit TokenSyntax identifier can supply a shared name.
-    /// Diagnostics and unrelated text containing the same word remain untouched.
-    mutating func collectIdentifier(_ token: TokenSyntax, at site: SourceSite, locations: SourceLocationConverter) -> Bool {
+    /// Other text can keep a generated label fixed but is never rewritten here.
+    mutating func collectLiteral(_ token: TokenSyntax, at site: SourceSite, locations: SourceLocationConverter) -> Bool {
+        if acceptsInputs { collectPossibleLabels(in: token.text, file: site.file) }
         guard acceptsInputs || selected.values.contains(where: { $0.contains(token.text) }),
               let literal = token.parent?.parent?.parent?.as(StringLiteralExprSyntax.self),
               literal.representedLiteralValue == token.text,
@@ -147,6 +149,19 @@ struct MacroIdentifiers {
         let callee = SourceSite(file: site.file, line: position.line, column: position.column)
         identifierLiterals[callee] = site
         return true
+    }
+
+    /// A plug-in can construct a label as its own token or embed it in a
+    /// template such as "(count: 1)". Both forms are outside the call index.
+    private mutating func collectPossibleLabels(in text: String, file: String) {
+        let segments = text.split(separator: ":", omittingEmptySubsequences: false)
+        for prefix in segments.dropLast() {
+            let label = prefix.reversed().drop(while: \.isWhitespace).prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+            if !label.isEmpty { possibleLabelFiles[String(label.reversed()), default: []].insert(file) }
+        }
+        if !text.isEmpty, text.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) {
+            possibleLabelFiles[text, default: []].insert(file)
+        }
     }
 
     func indexesImplementation(in module: String) -> Bool {
@@ -317,6 +332,10 @@ extension MacroIdentifiers {
                    let declaration = evidence.declarations[usr],
                    let matches = matchingIdentifiers(for: declaration, in: implementation, reachable: tokens, using: evidence) {
                     link(usr, to: matches, in: &evidence)
+                    let labels = source.calls.generatedLabels(of: declaration.definition) { label in
+                        possibleLabelFiles[label]?.contains { evidence.modulesByPath[$0]?.contains(implementation.module) == true } == true
+                    }
+                    evidence.generatedArgumentLabels.formUnion(labels)
                 } else if source.freestandingMacros[anchor] != nil {
                     evidence.exclusions[usr] = "implicit reference introduced by freestanding macro"
                 } else {

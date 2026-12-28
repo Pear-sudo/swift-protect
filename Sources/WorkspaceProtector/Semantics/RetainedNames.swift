@@ -94,6 +94,7 @@ struct RetainedNameReport: Encodable {
                     if plan.labelNames[site] != nil { continue }
                     let reason: String
                     if modules.isEmpty { reason = outsideReason }
+                    else if evidence.generatedArgumentLabels.contains(site) { reason = "argument label in a macro expansion" }
                     else if name.kind != "argument label" { reason = name.kind }
                     else { reason = "function signature or parameter retained" }
                     rows.append(try row(.label, name: name.spelling, kind: name.kind, modules: modules, site: site, reason: reason))
