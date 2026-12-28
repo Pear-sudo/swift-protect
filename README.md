@@ -218,9 +218,17 @@ With this annotation, `swift-protect decode-log` displays `warning` for `#warn("
 
 Update the CLI before replacing `@MacroInput` with `@LinkMacroIdentifier`. Older CLIs do not recognize the new annotation.
 
-- Put `@PreserveArgumentSource` on a macro that reads its arguments as source text. For example, a macro that displays `total + tax` should still display those names after protection.
-- If a macro uses `TokenSyntax.identifier("log")` to check whether the caller wrote `#log`, apply `@LinkMacroIdentifier` to each `log` overload. The protector renames the macro and updates the comparison together. The same rule applies to names the macro writes into generated code.
-- Use `@MacroInputCases` on an enum when your macro writes the names of its cases. For both annotations the protector must find exactly one plug-in in your project containing matching identifier literals for all the marked names.
+Put `@PreserveArgumentSource` on a macro that reads its arguments as source text. For example, a macro that displays `total + tax` should still display those names after protection.
+
+If a macro in your project generates a call to `Metrics.record()` using `TokenSyntax.identifier("Metrics")` and `TokenSyntax.identifier("record")`, the protector can normally rename both declarations and update the plug-in automatically. It uses the references Swift recorded in the original build. The plug-in source must be part of the protected project.
+
+Use explicit links for names that the original build doesn't reveal.
+
+- If your plug-in checks `TokenSyntax.identifier("log")` to decide whether the caller wrote `#log`, apply `@LinkMacroIdentifier` to each `log` overload. The protector updates the comparison when it renames the macro.
+- If a macro calls a method only in a build configuration you aren't protecting, mark that method with `@LinkMacroIdentifier` to keep its name in sync with the plug-in.
+- Use `@MacroInputCases` to link all cases of an enum, including those absent from the original expansions.
+
+An explicit link updates all matching identifier literals in one project plug-in. If the same name has unrelated meanings in that plug-in, check the rewritten source before shipping.
 
 ### Migration guide
 

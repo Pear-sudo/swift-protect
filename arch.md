@@ -65,9 +65,15 @@ An external protocol can require a type named `Item` and a property `var entry: 
 
 The protector asks `swift-demangle` for the candidate requirement signatures in one batch. It checks that the same protocol requires that exact associated type as the result. A wrapped result such as `[Item]`, an unrecognized signature, or another protocol that still requires the name can prevent a rename. When the protector owns the protocol too, the protocol and its implementations continue to share a replacement name.
 
-When a project macro writes a name such as `TokenSyntax.identifier("Record")`, renaming the type alone would break the generated code. `@LinkMacroIdentifier` lets the protector update the declaration and that literal together. `@MacroInputCases` does the same for every case of an enum.
+### Identifiers in macro expansions
 
-For markers imported from `SwiftProtect`, `MacroIdentifiers` looks for a single project plug-in containing matching identifier literals for all names on the marked declaration. Missing or ambiguous matches stop the build. For a project that defines its own markers, the compiler identifies the plug-in that implements the marker. Fixed `named(...)` outputs with matching identifier tokens and compiler evidence are discovered automatically.
+Swift records the declarations referenced by an expansion at the macro invocation. A name supplied in the caller's own expression can already be updated there. For a name introduced by the plug-in, `MacroIdentifiers` follows the invocation to its macro declaration and the type named in `#externalMacro`. Automatic linking requires a single implementation across the indexed builds. Nested expansions attributed to the enclosing invocation do not establish that link.
+
+`MacroExpansionIndex` follows calls and property references from that type's expansion methods, including helpers in other files. A matching `TokenSyntax.identifier` literal in reachable code shares the declaration's replacement name. The compiler establishes which declaration was used and which code is reachable. Matching the spelling within that code is still an inference. If several reachable literals use the same spelling, they change together. Unrelated implementations in the same plug-in keep their own identifiers.
+
+Generated argument labels have no editable call site. The protector keeps required labels and defaulted labels it finds in the plug-in's literal text. It can still rename the local parameter. For labels or identifiers assembled dynamically, keep the relevant names with `@PreserveName` if the plug-in depends on their spelling.
+
+For explicit `@LinkMacroIdentifier` and `@MacroInputCases` annotations imported from `SwiftProtect`, the protector requires a single project plug-in containing matching identifier literals for every marked name. Missing or ambiguous matches stop the build. For a project that defines its own markers, the compiler identifies the plug-in that implements the marker. Fixed `named(...)` outputs with matching identifier tokens and compiler evidence are discovered automatically.
 
 ## Protected diagnostics
 
