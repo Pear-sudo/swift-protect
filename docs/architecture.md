@@ -2,9 +2,9 @@
 
 ## What the package builds
 
-The `swift-protect` executable performs the transformation on macOS. It reads Xcode's compiler index through the [IndexStore wrapper](Vendor/IndexStore/README.md). The executable has no dependency on the optional `SwiftProtect` library.
+The `swift-protect` executable performs the transformation on macOS. It reads Xcode's compiler index through the [IndexStore wrapper](../Vendor/IndexStore/README.md). The executable has no dependency on the optional `SwiftProtect` library.
 
-Apps can import `SwiftProtect` to use [source annotations](README.md#add-the-optional-swiftprotect-macros). Swift runs `SwiftProtectPlugin` on the build machine. The attached macros add no declarations, and the string macros return their arguments. Only the CLI rewrites the app's source. This keeps an ordinary Xcode build useful for debugging.
+Apps can import `SwiftProtect` to use [source annotations](annotations.md#add-the-optional-swiftprotect-macros). Swift runs `SwiftProtectPlugin` on the build machine. The attached macros add no declarations, and the string macros return their arguments. Only the CLI rewrites the app's source. This keeps an ordinary Xcode build useful for debugging.
 
 When the app uses a local copy of this repository, discovery checks the package name, library, compiler plug-in and executable reported by SwiftPM. The checkout directory can have any name. SwiftPM reports which targets belong to the library. Those targets appear as `buildDependency` in the inventory. Xcode can compile them, but the protector excludes them from renaming, string selection, filename changes and the list of app products to verify.
 
