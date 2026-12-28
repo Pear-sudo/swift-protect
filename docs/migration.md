@@ -1,3 +1,9 @@
+---
+layout: default
+title: Migration guide
+nav_order: 9
+---
+
 # Migration guide
 
 ## Upgrading from v0.3.0

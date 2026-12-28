@@ -1,3 +1,9 @@
+---
+layout: default
+title: Configuration
+nav_order: 7
+---
+
 # Configuration
 
 Most projects can use the defaults. Start with `swift-protect inspect MyApp.xcworkspace` to see which targets Xcode discovered.

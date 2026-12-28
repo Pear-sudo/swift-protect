@@ -1,3 +1,9 @@
+---
+layout: default
+title: How protection works
+nav_order: 3
+---
+
 # How protection works
 
 The CLI builds your original project to learn which declarations each reference uses. It rewrites a separate copy, builds the protected products and inspects their binaries. The original project stays in place.

@@ -1,3 +1,9 @@
+---
+layout: default
+title: CLI reference
+nav_order: 8
+---
+
 # Command-line reference
 
 For command help, run `.build/release/swift-protect -h` or `.build/release/swift-protect protect -h`. The examples below assume that `swift-protect` is on your `PATH`. In zsh, run `source <(swift-protect completions zsh)` after `compinit` to enable completion.

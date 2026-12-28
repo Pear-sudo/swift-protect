@@ -1,8 +1,14 @@
+---
+layout: default
+title: Architecture and limitations
+nav_order: 10
+---
+
 # How swift-protect builds and verifies a release
 
 ## What the package builds
 
-The `swift-protect` executable performs the transformation on macOS. It reads Xcode's compiler index through the [IndexStore wrapper](../Vendor/IndexStore/README.md). The executable has no dependency on the optional `SwiftProtect` library.
+The `swift-protect` executable performs the transformation on macOS. It reads Xcode's compiler index through the [IndexStore wrapper](https://github.com/Pear-sudo/swift-protect/blob/main/Vendor/IndexStore/README.md). The executable has no dependency on the optional `SwiftProtect` library.
 
 Apps can import `SwiftProtect` to use [source annotations](annotations.md#add-the-optional-swiftprotect-macros). Swift runs `SwiftProtectPlugin` on the build machine. The attached macros add no declarations, and the string macros return their arguments. Only the CLI rewrites the app's source. This keeps an ordinary Xcode build useful for debugging.
 

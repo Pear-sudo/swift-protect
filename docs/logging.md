@@ -1,3 +1,9 @@
+---
+layout: default
+title: Logging and diagnostics
+nav_order: 5
+---
+
 # Logging and diagnostics
 
 ## Decode a log

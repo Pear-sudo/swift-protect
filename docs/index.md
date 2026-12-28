@@ -1,6 +1,18 @@
+---
+layout: default
+title: Overview
+nav_order: 1
+---
+
 # swift-protect documentation
 
-[Project overview](../README.md) · [Download a release](https://github.com/Pear-sudo/swift-protect/releases)
+Build a protected copy of your Swift app, inspect the compiled binary and keep the mapping you need to decode production logs. Your original Xcode project stays untouched.
+
+```sh
+swift-protect protect MyApp.xcworkspace -o Releases
+```
+
+[Download swift-protect](https://github.com/Pear-sudo/swift-protect/releases) · [View the demo on GitHub](https://github.com/Pear-sudo/swift-protect/tree/main/Examples/Workspace)
 
 ## Start here
 

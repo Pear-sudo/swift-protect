@@ -1,3 +1,9 @@
+---
+layout: default
+title: Getting started
+nav_order: 2
+---
+
 # Getting started
 
 Download the macOS executable for your architecture from [GitHub Releases](https://github.com/Pear-sudo/swift-protect/releases) or build it from source. Both paths require full Xcode. Check your setup with `xcodebuild -version` and `swift --version`.

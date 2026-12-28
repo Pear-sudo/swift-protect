@@ -1,0 +1,23 @@
+title: swift-protect
+description: Protect Swift apps, review compiled binaries and decode production logs.
+url: https://pear-sudo.github.io
+baseurl: /swift-protect
+repository: Pear-sudo/swift-protect
+remote_theme: just-the-docs/just-the-docs@v0.12.0
+plugins:
+  - jekyll-remote-theme
+  - jekyll-include-cache
+  - jekyll-relative-links
+  - jekyll-seo-tag
+
+search_enabled: true
+search:
+  heading_level: 3
+  previews: 2
+  button: true
+enable_copy_code_button: true
+aux_links:
+  Download: https://github.com/Pear-sudo/swift-protect/releases
+  GitHub: https://github.com/Pear-sudo/swift-protect
+back_to_top: true
+back_to_top_text: Back to top

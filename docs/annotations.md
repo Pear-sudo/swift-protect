@@ -1,3 +1,9 @@
+---
+layout: default
+title: Swift macros
+nav_order: 4
+---
+
 # Swift macro reference
 
 The index covers the selected build variants. Files used only by test targets are excluded. A file shared with a production target stays in scope. An external binary consumer, runtime-generated key or old database can depend on names that the compiler cannot identify.
