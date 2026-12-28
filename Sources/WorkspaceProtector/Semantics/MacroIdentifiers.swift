@@ -142,8 +142,10 @@ struct MacroIdentifiers {
               let literal = token.parent?.parent?.parent?.as(StringLiteralExprSyntax.self),
               literal.representedLiteralValue == token.text,
               let call = literal.parent?.parent?.parent?.as(FunctionCallExprSyntax.self),
+              call.arguments.first?.expression.id == literal.id,
               let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-              member.declName.baseName.text == "identifier", member.base?.trimmedDescription == "TokenSyntax" else { return false }
+              member.declName.baseName.text == "identifier", let base = member.base?.trimmedDescription,
+              base == "TokenSyntax" || base == "SwiftSyntax.TokenSyntax" else { return false }
         literals[token.text, default: []].insert(site)
         let position = locations.location(for: member.declName.baseName.positionAfterSkippingLeadingTrivia)
         let callee = SourceSite(file: site.file, line: position.line, column: position.column)
@@ -169,12 +171,25 @@ struct MacroIdentifiers {
     }
 
     func linkIdentifiers(in evidence: inout SemanticEvidence, source: SourceCatalog) throws {
-        try bindExplicitInputs(in: &evidence)
+        var links = try explicitLinks(using: evidence)
         evidence.macroOutputs = try resolveOutputs(using: evidence)
-        bindExpansionReferences(in: &evidence, source: source)
+        for output in evidence.macroOutputs {
+            for usr in output.modulesByIdentity.keys { links.plugins[usr] = output.name.plugin }
+        }
+        resolveExpansionReferences(in: source, using: evidence, into: &links)
+        apply(links, calls: source.calls, to: &evidence)
     }
 
-    private func bindExplicitInputs(in evidence: inout SemanticEvidence) throws {
+    private struct Links {
+        var plugins: [String: String] = [:]
+        var tokens: [String: Set<SourceSite>] = [:]
+        var unresolvedFreestanding = Set<String>()
+        var unresolvedAttached = Set<String>()
+        var generatedReferences = Set<String>()
+    }
+
+    private func explicitLinks(using evidence: SemanticEvidence) throws -> Links {
+        var links = Links()
         for (anchor, declarations) in inputDeclarations where evidence.modulesByPath[anchor.file]?.isEmpty == false {
             guard !declarations.isEmpty else {
                 throw Failure("Expected a named declaration, simple property or enum with named cases at \(anchor).")
@@ -182,9 +197,16 @@ struct MacroIdentifiers {
             let inputs = try declarations.flatMap { try indexedInputs(at: $0, using: evidence) }
             let plugin = try inputPlugin(at: anchor, inputs: inputs, using: evidence)
             for input in inputs {
-                try bindInput(input, plugin: plugin, in: &evidence)
+                let name = Name(plugin: plugin, spelling: input.spelling)
+                let tokens = identifierTokens(for: name, using: evidence)
+                guard !tokens.isEmpty, declaredOutputs[name] == nil else {
+                    throw Failure("Missing or conflicting linked identifier for \(plugin).\(name.spelling) at \(input.definition).")
+                }
+                links.plugins[input.usr] = plugin
+                links.tokens[input.usr, default: []].formUnion(tokens)
             }
         }
+        return links
     }
 
     /// A project-defined marker belongs to its own plug-in. SwiftProtect's
@@ -216,23 +238,6 @@ struct MacroIdentifiers {
         let inputs = evidence.bindings[site, default: []].compactMap { evidence.declarations[$0] }.filter { $0.definition == site }
         guard !inputs.isEmpty else { throw Failure("Missing indexed declaration for linked identifier at \(site).") }
         return inputs
-    }
-
-    private func bindInput(_ declaration: IndexedDeclaration, plugin: String, in evidence: inout SemanticEvidence) throws {
-        let usr = declaration.usr
-        let name = Name(plugin: plugin, spelling: declaration.spelling)
-        let tokens = identifierTokens(for: name, using: evidence)
-        guard !tokens.isEmpty, declaredOutputs[name] == nil else {
-            throw Failure("Missing or conflicting linked identifier for \(plugin).\(name.spelling) at \(declaration.definition).")
-        }
-        evidence.macroInputPlugins[usr] = plugin
-        link(usr, to: tokens, in: &evidence)
-    }
-
-    private func link(_ usr: String, to tokens: Set<SourceSite>, in evidence: inout SemanticEvidence) {
-        evidence.macroInputTokens.formUnion(tokens)
-        evidence.sites[usr, default: []].formUnion(tokens)
-        for token in tokens { evidence.bindings[token, default: []].insert(usr) }
     }
 
     private func identifierTokens(for name: Name, using evidence: SemanticEvidence) -> Set<SourceSite> {
@@ -309,40 +314,66 @@ struct MacroIdentifiers {
 }
 
 extension MacroIdentifiers {
-    /// An expansion can forward a caller's expression or introduce a name
-    /// itself. Only the second case supplies evidence about plug-in literals.
-    private func bindExpansionReferences(in evidence: inout SemanticEvidence, source: SourceCatalog) {
+    /// Resolve all expansions against the original bindings before adding
+    /// plug-in sites. A newly linked literal must never look like a reference
+    /// written by the caller of a different macro.
+    private func resolveExpansionReferences(in source: SourceCatalog, using evidence: SemanticEvidence,
+                                            into links: inout Links) {
         let reachable = evidence.macroExpansions.reachableIdentifiers()
         for (anchor, references) in evidence.implicitMacroReferences {
-            guard let invocation = source.freestandingMacros[anchor] ?? source.annotatedDeclarations[anchor] else { continue }
+            guard let scope = source.freestandingMacros[anchor] ?? source.annotatedDeclarations[anchor] else { continue }
             let implementation = implementation(at: anchor, using: evidence)
             for usr in references where evidence.exclusions[usr] == nil {
                 if let declaration = evidence.declarations[usr],
                    source.functionsKeepingBaseName.contains(declaration.definition) { continue }
-                let supplied = (evidence.sites[usr] ?? []).contains {
-                    $0.file == anchor.file && $0 != anchor && invocation.contains($0)
-                }
-                if supplied { continue }
-
-                let plugin = evidence.macroInputPlugins[usr] ??
-                    evidence.macroOutputs.first(where: { $0.modulesByIdentity[usr] != nil })?.name.plugin
-                if let plugin, invokes(plugin, at: anchor, within: invocation, using: evidence) { continue }
+                if forwarded(usr, at: anchor, within: scope, using: evidence) { continue }
+                if let plugin = links.plugins[usr], invokes(plugin, at: anchor, within: scope, using: evidence) { continue }
 
                 if let implementation, let tokens = reachable[implementation.usr],
                    let declaration = evidence.declarations[usr],
                    let matches = matchingIdentifiers(for: declaration, in: implementation, reachable: tokens, using: evidence) {
-                    link(usr, to: matches, in: &evidence)
-                    let labels = source.calls.generatedLabels(of: declaration.definition) { label in
-                        possibleLabelFiles[label]?.contains { evidence.modulesByPath[$0]?.contains(implementation.module) == true } == true
-                    }
-                    evidence.generatedArgumentLabels.formUnion(labels)
+                    links.tokens[usr, default: []].formUnion(matches)
                 } else if source.freestandingMacros[anchor] != nil {
-                    evidence.exclusions[usr] = "implicit reference introduced by freestanding macro"
+                    links.unresolvedFreestanding.insert(usr)
+                } else if implementation != nil {
+                    links.unresolvedAttached.insert(usr)
                 } else {
-                    evidence.generatedReferences.insert(usr)
+                    links.generatedReferences.insert(usr)
                 }
             }
         }
+    }
+
+    private func forwarded(_ usr: String, at anchor: SourceSite, within scope: SourceExtent,
+                           using evidence: SemanticEvidence) -> Bool {
+        let supplied = evidence.sites[usr]?.contains { site in
+            site.file == anchor.file && site != anchor && scope.contains(site)
+        }
+        return supplied == true
+    }
+
+    private func apply(_ links: Links, calls: SourceCalls, to evidence: inout SemanticEvidence) {
+        evidence.generatedReferences.formUnion(links.generatedReferences)
+        for usr in links.unresolvedAttached { evidence.exclusions[usr] = "implicit reference introduced by attached macro" }
+        for usr in links.unresolvedFreestanding { evidence.exclusions[usr] = "implicit reference introduced by freestanding macro" }
+        for (usr, tokens) in links.tokens {
+            evidence.macroInputTokens.formUnion(tokens)
+            evidence.sites[usr, default: []].formUnion(tokens)
+            for token in tokens { evidence.bindings[token, default: []].insert(usr) }
+            keepGeneratedLabels(of: usr, linkedAt: tokens, calls: calls, in: &evidence)
+        }
+    }
+
+    private func keepGeneratedLabels(of usr: String, linkedAt tokens: Set<SourceSite>, calls: SourceCalls,
+                                     in evidence: inout SemanticEvidence) {
+        guard let declaration = evidence.declarations[usr], declaration.kind != "macro",
+              calls.hasSignature(at: declaration.definition) else { return }
+        let modules = Set(tokens.flatMap { evidence.modulesByPath[$0.file] ?? [] })
+        let labels = calls.generatedLabels(of: declaration.definition) { label in
+            let files = possibleLabelFiles[label] ?? []
+            return files.contains { !modules.isDisjoint(with: evidence.modulesByPath[$0] ?? []) }
+        }
+        evidence.generatedArgumentLabels.formUnion(labels)
     }
 
     /// Follow the selected declaration through #externalMacro to the type

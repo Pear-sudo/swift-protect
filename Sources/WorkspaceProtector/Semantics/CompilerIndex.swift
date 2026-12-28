@@ -29,7 +29,6 @@ struct SemanticEvidence {
     var generatedDefinitions: [SourceSite: [String: Set<String>]] = [:]
     var generatedModules: [String: String] = [:]
     var macroOutputs: [MacroIdentifiers.Binding] = []
-    var macroInputPlugins: [String: String] = [:]
     var macroInputTokens: Set<SourceSite> = []
     var generatedArgumentLabels: Set<SourceSite> = []
     var macroExpansions = MacroExpansionIndex()

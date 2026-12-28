@@ -160,7 +160,7 @@ struct SourceCatalog {
         regeneratedSites.insert(site)
         macroIdentifiers.collectInvocation(token, at: site, locations: converter)
         if token.tokenKind == .atSign, let declaration = token.parent?.parent?.parent,
-           declaration.is(VariableDeclSyntax.self) || declaration.isProtocol((any DeclGroupSyntax).self) {
+           declaration.is(DeclSyntax.self) {
             annotatedDeclarations[site] = SourceExtent(declaration, locations: converter)
         }
         if token.tokenKind == .pound, let expansion = token.parent,
