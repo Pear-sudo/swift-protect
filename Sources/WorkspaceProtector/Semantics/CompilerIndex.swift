@@ -118,9 +118,7 @@ struct CompilerIndex {
             bindMemberwiseArguments(in: source, evidence: &evidence)
             source.tupleResults.resolve(in: &evidence, source: source)
         }
-        try source.macroIdentifiers.bindInputs(in: &evidence)
-        evidence.macroOutputs = try source.macroIdentifiers.resolveOutputs(using: evidence)
-        preserveIntroducedMacroReferences(in: source, evidence: &evidence)
+        try source.macroIdentifiers.linkIdentifiers(in: &evidence, source: source)
         try excludeExternalConsumers(outside: staged, evidence: &evidence)
         for (usr, sites) in evidence.repeatedDefinitions {
             // Swift can give several local pattern bindings the same identity. They
@@ -339,33 +337,6 @@ struct CompilerIndex {
             evidence.implicitMacroReferences[site, default: []].insert(usr)
         } else {
             evidence.generatedReferences.insert(usr)
-        }
-    }
-
-    /// Expansions can both forward user-written expressions and introduce names of
-    /// their own. Only an independently bound token of the same identity in this
-    /// invocation can carry that name change back into the expansion.
-    private func preserveIntroducedMacroReferences(in source: SourceCatalog, evidence: inout SemanticEvidence) {
-        for (anchor, references) in evidence.implicitMacroReferences {
-            guard let invocation = source.freestandingMacros[anchor] ?? source.annotatedDeclarations[anchor] else { continue }
-            for usr in references where evidence.exclusions[usr] == nil {
-                if let function = evidence.declarations[usr], source.functionsKeepingBaseName.contains(function.definition) {
-                    continue
-                }
-                let plugin = evidence.macroInputPlugins[usr] ??
-                    evidence.macroOutputs.first(where: { $0.modulesByIdentity[usr] != nil })?.name.plugin
-                if let plugin, source.macroIdentifiers.invokes(plugin, at: anchor, within: invocation, using: evidence) { continue }
-                let supplied = (evidence.sites[usr] ?? []).contains { site in
-                    site != anchor && site.file == anchor.file && invocation.contains(site)
-                }
-                if !supplied {
-                    if source.freestandingMacros[anchor] != nil {
-                        evidence.exclusions[usr] = "implicit reference introduced by freestanding macro"
-                    } else {
-                        evidence.generatedReferences.insert(usr)
-                    }
-                }
-            }
         }
     }
 

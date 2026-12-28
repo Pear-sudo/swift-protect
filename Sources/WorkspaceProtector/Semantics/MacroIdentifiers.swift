@@ -153,7 +153,13 @@ struct MacroIdentifiers {
         acceptsInputs && plugins.values.contains(module)
     }
 
-    func bindInputs(in evidence: inout SemanticEvidence) throws {
+    func linkIdentifiers(in evidence: inout SemanticEvidence, source: SourceCatalog) throws {
+        try bindExplicitInputs(in: &evidence)
+        evidence.macroOutputs = try resolveOutputs(using: evidence)
+        bindExpansionReferences(in: &evidence, source: source)
+    }
+
+    private func bindExplicitInputs(in evidence: inout SemanticEvidence) throws {
         for (anchor, declarations) in inputDeclarations where evidence.modulesByPath[anchor.file]?.isEmpty == false {
             guard !declarations.isEmpty else {
                 throw Failure("Expected a named declaration, simple property or enum with named cases at \(anchor).")
@@ -205,6 +211,10 @@ struct MacroIdentifiers {
             throw Failure("Missing or conflicting linked identifier for \(plugin).\(name.spelling) at \(declaration.definition).")
         }
         evidence.macroInputPlugins[usr] = plugin
+        link(usr, to: tokens, in: &evidence)
+    }
+
+    private func link(_ usr: String, to tokens: Set<SourceSite>, in evidence: inout SemanticEvidence) {
         evidence.macroInputTokens.formUnion(tokens)
         evidence.sites[usr, default: []].formUnion(tokens)
         for token in tokens { evidence.bindings[token, default: []].insert(usr) }
@@ -215,7 +225,7 @@ struct MacroIdentifiers {
         return tokens
     }
 
-    func resolveOutputs(using evidence: SemanticEvidence) throws -> [Binding] {
+    private func resolveOutputs(using evidence: SemanticEvidence) throws -> [Binding] {
         var bindings: [Binding] = []
         var outputs = selected
         for name in declaredOutputs.keys where !identifierTokens(for: name, using: evidence).isEmpty {
@@ -257,7 +267,7 @@ struct MacroIdentifiers {
         return binding
     }
 
-    func invokes(_ plugin: String, at anchor: SourceSite, within invocation: SourceExtent, using evidence: SemanticEvidence) -> Bool {
+    private func invokes(_ plugin: String, at anchor: SourceSite, within invocation: SourceExtent, using evidence: SemanticEvidence) -> Bool {
         if let definitions = macroDefinitions(at: anchor, using: evidence),
            definitions.allSatisfy({ plugins[$0] == plugin }) { return true }
 
@@ -280,5 +290,64 @@ struct MacroIdentifiers {
         let definitions = identities.compactMap { evidence.declarations[$0]?.definition }
         guard definitions.count == identities.count else { return nil }
         return definitions
+    }
+}
+
+extension MacroIdentifiers {
+    /// An expansion can forward a caller's expression or introduce a name
+    /// itself. Only the second case supplies evidence about plug-in literals.
+    private func bindExpansionReferences(in evidence: inout SemanticEvidence, source: SourceCatalog) {
+        let reachable = evidence.macroExpansions.reachableIdentifiers()
+        for (anchor, references) in evidence.implicitMacroReferences {
+            guard let invocation = source.freestandingMacros[anchor] ?? source.annotatedDeclarations[anchor] else { continue }
+            let implementation = implementation(at: anchor, using: evidence)
+            for usr in references where evidence.exclusions[usr] == nil {
+                if let declaration = evidence.declarations[usr],
+                   source.functionsKeepingBaseName.contains(declaration.definition) { continue }
+                let supplied = (evidence.sites[usr] ?? []).contains {
+                    $0.file == anchor.file && $0 != anchor && invocation.contains($0)
+                }
+                if supplied { continue }
+
+                let plugin = evidence.macroInputPlugins[usr] ??
+                    evidence.macroOutputs.first(where: { $0.modulesByIdentity[usr] != nil })?.name.plugin
+                if let plugin, invokes(plugin, at: anchor, within: invocation, using: evidence) { continue }
+
+                if let implementation, let tokens = reachable[implementation.usr],
+                   let declaration = evidence.declarations[usr],
+                   let matches = matchingIdentifiers(for: declaration, in: implementation, reachable: tokens, using: evidence) {
+                    link(usr, to: matches, in: &evidence)
+                } else if source.freestandingMacros[anchor] != nil {
+                    evidence.exclusions[usr] = "implicit reference introduced by freestanding macro"
+                } else {
+                    evidence.generatedReferences.insert(usr)
+                }
+            }
+        }
+    }
+
+    /// Follow the selected declaration through #externalMacro to the type
+    /// bound by the index. A shared call must select the same implementation
+    /// in every build. Nested expansions can be attributed to the outer call.
+    private func implementation(at anchor: SourceSite, using evidence: SemanticEvidence) -> IndexedDeclaration? {
+        guard acceptsInputs, evidence.nestedMacroReferences[anchor] == nil,
+              let definitions = macroDefinitions(at: anchor, using: evidence) else { return nil }
+        var implementations = Set<String>()
+        for definition in definitions {
+            guard let typeSite = implementationTypes[definition], let identities = evidence.bindings[typeSite],
+                  identities.count == 1 else { return nil }
+            implementations.formUnion(identities)
+        }
+        guard implementations.count == 1, let usr = implementations.first else { return nil }
+        return evidence.declarations[usr]
+    }
+
+    private func matchingIdentifiers(for declaration: IndexedDeclaration, in implementation: IndexedDeclaration,
+                                     reachable: Set<SourceSite>, using evidence: SemanticEvidence) -> Set<SourceSite>? {
+        guard !declaration.local, declaration.kind != "macro", declaration.kind != "parameter" else { return nil }
+        let name = Name(plugin: implementation.module, spelling: declaration.spelling)
+        guard declaredOutputs[name] == nil else { return nil }
+        let matches = identifierTokens(for: name, using: evidence).intersection(reachable)
+        return matches.isEmpty ? nil : matches
     }
 }

@@ -20,9 +20,12 @@ public macro PreserveName(recursive: Bool = true) = #externalMacro(module: "Swif
 @attached(peer)
 public macro PreserveMemberNames() = #externalMacro(module: "SwiftProtectPlugin", type: "DeclarationMarker")
 
-/// When the protector renames a macro or another declaration marked with
-/// `@LinkMacroIdentifier`, it also updates matching `TokenSyntax.identifier(...)`
-/// calls in the macro implementation.
+/// When the protector renames the marked declaration, it also updates
+/// matching `TokenSyntax.identifier(...)` calls in the macro plug-in.
+///
+/// The protector can usually find this link when the generated code uses
+/// the declaration. Use this annotation when the name is only checked by
+/// the plug-in or used in code the current build never generates.
 ///
 /// For example, `#log(.info, "Hello")` and `#info("Hello")` can share an
 /// implementation that checks the macro name to decide whether the first
