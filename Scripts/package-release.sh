@@ -7,8 +7,29 @@ fail() {
     exit 1
 }
 
+usage() {
+    cat <<EOF
+Usage: $0 [version]
+       $0 -h | --help
+
+Build swift-protect for this Mac and package it with its licenses.
+Enter a version such as 0.4.0 or v0.4.0, or omit it to be prompted.
+
+The script saves the ZIP in the repository's Releases/ directory and
+prints its path. It never overwrites an existing ZIP or uploads to GitHub.
+
+  -h, --help   Show this help and exit without building.
+EOF
+}
+
 if (( $# > 1 )); then
-    fail "Usage: $0 [version]"
+    usage >&2
+    exit 1
+fi
+
+if [[ ${1:-} == -h || ${1:-} == --help ]]; then
+    usage
+    exit 0
 fi
 
 version=${1:-}
